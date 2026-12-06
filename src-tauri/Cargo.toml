@@ -1,0 +1,43 @@
+[package]
+name = "nori"
+version = "0.1.0"
+description = "Nori — ultra-light hotkey notebook for macOS"
+authors = ["Nori"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.92"
+
+[lib]
+name = "nori_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+global-hotkey = "0.10"
+fend-core = "1.5"
+qrcode = { version = "0.15", features = ["svg"] }
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL", "NSData", "NSDictionary"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSResponder", "NSScreen", "NSPasteboard"] }
+block2 = "0.6"
+objc2-vision = { version = "0.3", features = ["VNRequestHandler", "VNRequest", "VNRecognizeTextRequest", "VNObservation"] }
+screencapturekit = { version = "12", features = ["macos_15_0"] }
+cpal = "0.18"
+whisper-rs = "0.16"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

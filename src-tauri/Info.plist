@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSUIElement</key>
+  <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Nori records your microphone only while you record a call.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Nori captures system audio for call notes and recognizes text from a screen region you select.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Nori reads the frontmost app name and browser URL for Smart Clip citations.</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+</dict>
+</plist>

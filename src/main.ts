@@ -1,0 +1,861 @@
+import "./styles.css";
+import {
+  api,
+  onFocusEditor,
+  onGhostChanged,
+  onNotesChanged,
+  onNoteUpdatedFromDisk,
+  onOpenSettings,
+  onRecording,
+  onToast,
+  onTranscription,
+  onTrayNewNote,
+} from "./api";
+import { Editor } from "./editor";
+import type { CalcLine } from "./types";
+import { openPalette } from "./palette";
+import { openOnboarding } from "./onboarding";
+import { openSettings } from "./settings";
+import type { Bootstrap, NoteMeta, RecordingPayload } from "./types";
+import { showToast } from "./overlay";
+import {
+  detectLanguage,
+  noteCountLabel,
+  setLanguage,
+  t,
+} from "./i18n";
+import type { Lang } from "./i18n";
+
+setLanguage(detectLanguage());
+
+const app = document.querySelector<HTMLDivElement>("#app");
+if (!app) throw new Error("Nori root missing");
+
+app.innerHTML = `
+  <div class="app-card" id="app-card">
+    <header class="statusbar" data-tauri-drag-region>
+      <div class="status-left" data-tauri-drag-region>
+        <span class="brand-mark" aria-hidden="true">N</span>
+        <div class="tab-scroll" id="tab-scroll">
+          <div class="tab-strip" id="tab-strip" role="tablist" aria-label="${t("openNotes")}"></div>
+        </div>
+        <span class="save-indicator" id="save-state"><span class="save-dot"></span>${t("saved")}</span>
+        <span class="temp-chip hidden" id="temp-chip"></span>
+      </div>
+      <div class="status-right">
+        <span class="ghost-badge hidden" id="ghost-badge" title="${t("ghostActive")}">GHOST</span>
+        <span class="rec-badge hidden" id="rec-badge" title="${t("recordingTitle")}">
+          <span class="rec-dot"></span><span id="rec-time">REC 00:00</span>
+          <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        </span>
+        <button class="note-count" id="note-count" type="button" title="${t("allNotes")}" aria-haspopup="dialog" aria-expanded="false">${noteCountLabel(1)}</button>
+      </div>
+    </header>
+    <main class="editor-wrap" id="editor-root"></main>
+    <footer class="footerbar">
+      <span class="hints">
+        <kbd>⌘K</kbd><span id="hint-commands">${t("commands")}</span>
+        <span class="sep">·</span>
+        <kbd id="hint-record">⌘⇧R</kbd><span id="hint-record-label">${t("record")}</span>
+        <span class="sep">·</span>
+        <kbd id="hint-ghost">⌘⇧G</kbd><span id="hint-ghost-label">${t("ghost")}</span>
+        <span class="sep">·</span>
+        <kbd>⌘,</kbd><span id="hint-settings">${t("settings")}</span>
+      </span>
+      <span class="footer-right" id="footer-right">Markdown</span>
+    </footer>
+    <div class="all-notes hidden" id="all-notes" role="dialog" aria-label="${t("allNotes")}">
+      <div class="all-notes-head">
+        <span id="all-notes-title">${t("allNotes")}</span>
+        <button class="all-notes-new" id="all-notes-new" type="button">+ ${t("newNote")}</button>
+      </div>
+      <div class="all-notes-list" id="all-notes-list"></div>
+    </div>
+    <div class="overlay-root" id="overlay-root"></div>
+  </div>
+`;
+
+const tabStrip = document.querySelector<HTMLDivElement>("#tab-strip")!;
+const saveState = document.querySelector<HTMLSpanElement>("#save-state")!;
+const tempChip = document.querySelector<HTMLSpanElement>("#temp-chip")!;
+const noteCount = document.querySelector<HTMLButtonElement>("#note-count")!;
+const allNotes = document.querySelector<HTMLDivElement>("#all-notes")!;
+const allNotesList = document.querySelector<HTMLDivElement>("#all-notes-list")!;
+const allNotesNew = document.querySelector<HTMLButtonElement>("#all-notes-new")!;
+const footerRight = document.querySelector<HTMLSpanElement>("#footer-right")!;
+const ghostBadge = document.querySelector<HTMLSpanElement>("#ghost-badge")!;
+const recBadge = document.querySelector<HTMLSpanElement>("#rec-badge")!;
+const overlayRoot = document.querySelector<HTMLDivElement>("#overlay-root")!;
+const editorRoot = document.querySelector<HTMLElement>("#editor-root")!;
+
+let boot: Bootstrap | null = null;
+let activeName = "";
+let notes: NoteMeta[] = [];
+let openTabs: string[] = [];
+let tabSync: Promise<void> = Promise.resolve();
+let tempRemaining: number | null = null;
+let saveTimer: number | undefined;
+let lastSavedValue = "";
+let saving = false;
+let saveQueued = false;
+let calcTimer: number | undefined;
+let calcToken = 0;
+let lastSaveTone: "saved" | "saving" | "error" | "idle" = "idle";
+
+const editor = new Editor(editorRoot, {
+  onInput: () => {
+    scheduleSave();
+    scheduleCalc();
+    updateFooter();
+    renderTabs();
+    window.dispatchEvent(new CustomEvent("nori:input"));
+  },
+  onCursorLine: (line) => {
+    footerRight.textContent = `Ln ${line + 1}`;
+  },
+  onCalcInsert: (line, result) => {
+    const calc = editor.calcAtLine(line);
+    if (!calc) return;
+    editor.insertCalcResult(line, result);
+  },
+});
+
+function formatCount(count: number, _noun: string): string {
+  return noteCountLabel(count);
+}
+
+function renderNotesCount(): void {
+  noteCount.textContent = formatCount(notes.length, "note");
+  if (!allNotes.classList.contains("hidden")) renderAllNotes();
+}
+
+function hideAllNotes(): void {
+  allNotes.classList.add("hidden");
+  noteCount.setAttribute("aria-expanded", "false");
+}
+
+function renderAllNotes(): void {
+  allNotesList.replaceChildren();
+  const all = [...notes].sort((a, b) => b.modified_ms - a.modified_ms);
+  for (const note of all) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "all-notes-item";
+    const isOpen = openTabs.includes(note.name);
+    if (isOpen) item.classList.add("open");
+    if (note.name === activeName) item.classList.add("active");
+
+    const title = document.createElement("span");
+    title.className = "all-notes-title";
+    title.textContent = note.title || note.name;
+
+    const meta = document.createElement("span");
+    meta.className = "all-notes-meta";
+    meta.textContent = isOpen ? t("open") : note.name;
+
+    item.append(title, meta);
+    item.title = note.name;
+    item.addEventListener("click", () => {
+      hideAllNotes();
+      if (note.name === activeName) {
+        editor.focus();
+        return;
+      }
+      void selectTab(note.name).catch((error) => showToast(String(error), "danger"));
+    });
+    allNotesList.append(item);
+  }
+  if (all.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "all-notes-empty";
+    empty.textContent = t("noNotesYet");
+    allNotesList.append(empty);
+  }
+}
+
+function toggleAllNotes(): void {
+  if (allNotes.classList.contains("hidden")) {
+    renderAllNotes();
+    allNotes.classList.remove("hidden");
+    noteCount.setAttribute("aria-expanded", "true");
+  } else {
+    hideAllNotes();
+  }
+}
+
+function persistTabs(): void {
+  if (!activeName) return;
+  const tabs = [...openTabs];
+  const active = activeName;
+  // Serialize writes so a slow earlier call cannot overwrite a newer tab list
+  // in config.json.
+  tabSync = tabSync.then(async () => {
+    try {
+      const config = await api.saveTabs(tabs, active);
+      if (boot) boot.config = config;
+    } catch (error) {
+      console.error("[nori] cannot persist tabs", error);
+    }
+  });
+}
+
+function isDirty(): boolean {
+  return editor.value !== lastSavedValue;
+}
+
+function scrollActiveTabIntoView(): void {
+  const active = tabStrip.querySelector<HTMLElement>(".tab.active");
+  active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function buildTab(name: string): HTMLDivElement {
+  const tab = document.createElement("div");
+  tab.className = `tab${name === activeName ? " active" : ""}${
+    name === activeName && isDirty() ? " dirty" : ""
+  }`;
+  tab.dataset.name = name;
+  tab.setAttribute("role", "tab");
+  tab.setAttribute("aria-selected", String(name === activeName));
+  tab.title = `${name}\n${t("tabDoubleClickRename")}`;
+
+  const title = document.createElement("span");
+  title.className = "tab-title";
+  title.textContent = name;
+
+  const dirty = document.createElement("span");
+  dirty.className = "tab-dirty";
+  dirty.setAttribute("aria-hidden", "true");
+  dirty.title = t("unsavedChanges");
+
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "tab-close";
+  close.setAttribute("aria-label", t("closeTabAria", { name }));
+  close.title = t("closeTab");
+  close.textContent = "×";
+  close.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void closeTab(name);
+  });
+
+  let clickTimer: number | undefined;
+  tab.addEventListener("click", (event) => {
+    if (event.detail > 1) return;
+    if (clickTimer) window.clearTimeout(clickTimer);
+    clickTimer = window.setTimeout(() => {
+      clickTimer = undefined;
+      void selectTab(name);
+    }, 170);
+  });
+  tab.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (clickTimer) {
+      window.clearTimeout(clickTimer);
+      clickTimer = undefined;
+    }
+    startTabRename(tab, name);
+  });
+
+  tab.append(title, dirty, close);
+  return tab;
+}
+
+function renderTabs(): void {
+  tabStrip.replaceChildren();
+  for (const name of openTabs) {
+    tabStrip.append(buildTab(name));
+  }
+
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "tab-add";
+  add.title = t("newNoteHotkey");
+  add.setAttribute("aria-label", t("newNote"));
+  add.textContent = "+";
+  add.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void createNoteFromUi();
+  });
+  tabStrip.append(add);
+
+  window.requestAnimationFrame(scrollActiveTabIntoView);
+}
+
+async function selectTab(name: string): Promise<void> {
+  if (name === activeName) {
+    editor.focus();
+    return;
+  }
+  try {
+    await loadNote(name);
+  } catch (error) {
+    showToast(String(error), "danger");
+  }
+}
+
+async function closeTab(name: string): Promise<void> {
+  const index = openTabs.indexOf(name);
+  if (index === -1) return;
+
+  if (name !== activeName) {
+    openTabs.splice(index, 1);
+    persistTabs();
+    renderTabs();
+    return;
+  }
+
+  try {
+    await flushSave();
+  } catch (error) {
+    showToast(String(error), "danger");
+    return;
+  }
+
+  openTabs.splice(index, 1);
+  persistTabs();
+
+  if (openTabs.length === 0) {
+    renderTabs();
+    await createNoteFromUi();
+    return;
+  }
+
+  const next = openTabs[Math.min(index, openTabs.length - 1)];
+  try {
+    await loadNote(next);
+  } catch (error) {
+    showToast(String(error), "danger");
+  }
+}
+
+function startTabRename(tab: HTMLDivElement, name: string): void {
+  const base = name.replace(/\.md$/i, "");
+  const title = tab.querySelector<HTMLSpanElement>(".tab-title");
+  if (!title) return;
+
+  const input = document.createElement("input");
+  input.className = "tab-rename";
+  input.type = "text";
+  input.value = base;
+  input.spellcheck = false;
+  title.replaceWith(input);
+  input.focus();
+  input.select();
+
+  let finished = false;
+  const finish = async (commit: boolean): Promise<void> => {
+    if (finished) return;
+    finished = true;
+    const next = input.value.trim();
+    if (!commit || !next || next === base) {
+      renderTabs();
+      return;
+    }
+    try {
+      await flushSave();
+      const result = await api.renameNote(name, next);
+      const tabIndex = openTabs.indexOf(name);
+      if (tabIndex !== -1) openTabs[tabIndex] = result.renamed;
+      openTabs = Array.from(new Set(openTabs));
+      notes = result.notes;
+      persistTabs();
+      applyNote(result.note, result.content, result.temp_remaining_secs);
+      renderNotesCount();
+      showToast(t("noteRenamed"), "success");
+    } catch (error) {
+      showToast(String(error), "danger");
+      renderTabs();
+    }
+  };
+
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void finish(true);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      void finish(false);
+    }
+  });
+  input.addEventListener("click", (event) => event.stopPropagation());
+  input.addEventListener("dblclick", (event) => event.stopPropagation());
+  input.addEventListener("blur", () => {
+    void finish(true);
+  });
+}
+
+async function createNoteFromUi(): Promise<void> {
+  try {
+    await window.__nori.createNote();
+  } catch (error) {
+    showToast(String(error), "danger");
+  }
+}
+
+function renderTemp(): void {
+  if (tempRemaining === null) {
+    tempChip.classList.add("hidden");
+    tempChip.textContent = "";
+    return;
+  }
+  tempChip.classList.remove("hidden");
+  const seconds = Math.max(0, tempRemaining);
+  if (seconds >= 3600) {
+    tempChip.textContent = t("tempHours", { n: Math.ceil(seconds / 3600) });
+  } else if (seconds >= 60) {
+    tempChip.textContent = t("tempMinutes", { n: Math.ceil(seconds / 60) });
+  } else if (seconds > 0) {
+    tempChip.textContent = t("tempSeconds", { n: seconds });
+  } else {
+    tempChip.textContent = t("tempExpired");
+  }
+}
+
+function setSaveState(label: string, tone: "saved" | "saving" | "error" | "idle" = "idle"): void {
+  lastSaveTone = tone;
+  saveState.className = `save-indicator ${tone}`;
+  saveState.innerHTML = `<span class="save-dot"></span>${label}`;
+}
+
+function setGhostBadge(active: boolean): void {
+  ghostBadge.classList.toggle("hidden", !active);
+  ghostBadge.setAttribute("aria-pressed", String(active));
+}
+
+function applyLanguage(language: Lang): void {
+  setLanguage(language);
+  document.documentElement.lang = language;
+  tabStrip.setAttribute("aria-label", t("openNotes"));
+  noteCount.title = t("allNotes");
+  allNotes.setAttribute("aria-label", t("allNotes"));
+  const allNotesTitle = document.querySelector<HTMLElement>("#all-notes-title");
+  if (allNotesTitle) allNotesTitle.textContent = t("allNotes");
+  allNotesNew.textContent = `+ ${t("newNote")}`;
+  ghostBadge.title = t("ghostActive");
+  recBadge.title = t("recordingTitle");
+  const hintCommands = document.querySelector<HTMLElement>("#hint-commands");
+  if (hintCommands) hintCommands.textContent = t("commands");
+  const hintRecord = document.querySelector<HTMLElement>("#hint-record-label");
+  if (hintRecord) hintRecord.textContent = t("record");
+  const hintGhost = document.querySelector<HTMLElement>("#hint-ghost-label");
+  if (hintGhost) hintGhost.textContent = t("ghost");
+  const hintSettings = document.querySelector<HTMLElement>("#hint-settings");
+  if (hintSettings) hintSettings.textContent = t("settings");
+  editor.textarea.setAttribute("aria-label", t("noteEditor"));
+  const saveLabels: Record<typeof lastSaveTone, string> = {
+    saved: t("saved"),
+    saving: t("saving"),
+    error: t("saveFailed"),
+    idle: saveState.textContent ?? "",
+  };
+  setSaveState(saveLabels[lastSaveTone], lastSaveTone);
+  renderTemp();
+  renderNotesCount();
+  renderTabs();
+  if (!allNotes.classList.contains("hidden")) renderAllNotes();
+  updateFooter();
+}
+
+
+function markSaved(savedMs: number): void {
+  setSaveState(t("saved"), "saved");
+  const note = notes.find((item) => item.name === activeName);
+  if (note) {
+    note.modified_ms = savedMs;
+  }
+  lastSavedValue = editor.value;
+  renderTabs();
+}
+
+function scheduleSave(): void {
+  setSaveState(t("saving"), "saving");
+  if (saveTimer) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    void saveNow();
+  }, 200);
+}
+
+async function saveNow(): Promise<void> {
+  if (!activeName) return;
+  if (saving) {
+    saveQueued = true;
+    return;
+  }
+  const content = editor.value;
+  if (content === lastSavedValue) {
+    markSaved(Date.now());
+    return;
+  }
+  saving = true;
+  try {
+    const result = await api.saveNote(activeName, content);
+    if (activeName === result.name && editor.value === content) {
+      markSaved(result.saved_ms);
+      tempRemaining = result.expires_ms
+        ? Math.max(0, Math.floor((result.expires_ms - Date.now()) / 1000))
+        : null;
+      renderTemp();
+    } else {
+      lastSavedValue = "";
+      saveQueued = true;
+    }
+  } catch (error) {
+    setSaveState(t("saveFailed"), "error");
+    renderTabs();
+    console.error("[nori] save failed", error);
+  } finally {
+    saving = false;
+    if (saveQueued) {
+      saveQueued = false;
+      scheduleSave();
+    }
+  }
+}
+
+function scheduleCalc(): void {
+  if (calcTimer) window.clearTimeout(calcTimer);
+  calcTimer = window.setTimeout(() => {
+    void refreshCalculations();
+  }, 120);
+}
+
+async function refreshCalculations(): Promise<void> {
+  if (!activeName) return;
+  const token = ++calcToken;
+  const lines = editor.value.split("\n");
+  if (!lines.some((line) => /\d/.test(line))) {
+    editor.setCalcLines([]);
+    return;
+  }
+  try {
+    const results: CalcLine[] = await api.calculate(lines);
+    if (token !== calcToken) return;
+    editor.setCalcLines(results);
+  } catch (error) {
+    console.error("[nori] calculator failed", error);
+  }
+}
+
+function flushSave(): Promise<void> {
+  if (saveTimer) {
+    window.clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+  return saveNow();
+}
+
+function applyNote(name: string, content: string, tempSecs: number | null): void {
+  activeName = name;
+  if (!openTabs.includes(name)) {
+    openTabs.push(name);
+    persistTabs();
+  }
+  editor.setValue(content);
+  lastSavedValue = content;
+  tempRemaining = tempSecs;
+  renderTemp();
+  setSaveState(t("saved"), "saved");
+  editor.setCalcLines([]);
+  scheduleCalc();
+  updateFooter();
+  renderTabs();
+}
+
+async function refreshActiveIfClean(name: string): Promise<void> {
+  if (name !== activeName || editor.value !== lastSavedValue) return;
+  const result = await api.switchNote(name);
+  notes = result.notes;
+  applyNote(result.note, result.content, result.temp_remaining_secs);
+  renderNotesCount();
+}
+
+async function loadNote(name: string): Promise<void> {
+  if (name === activeName) {
+    editor.focus();
+    return;
+  }
+  await flushSave();
+  const result = await api.switchNote(name);
+  notes = result.notes;
+  applyNote(result.note, result.content, result.temp_remaining_secs);
+  renderNotesCount();
+  editor.focus();
+}
+
+function reconcileTabs(): void {
+  const known = new Set(notes.map((note) => note.name));
+  openTabs = openTabs.filter((name) => known.has(name));
+  if (activeName && !openTabs.includes(activeName) && known.has(activeName)) {
+    openTabs.push(activeName);
+  }
+  persistTabs();
+  renderTabs();
+}
+
+function updateFooter(): void {
+  const config = boot?.config;
+  if (!config) return;
+  const record = config.hotkeys.find((item) => item.action === "record");
+  const ghost = config.hotkeys.find((item) => item.action === "ghost");
+  const recordHint = document.querySelector<HTMLElement>("#hint-record");
+  const ghostHint = document.querySelector<HTMLElement>("#hint-ghost");
+  if (recordHint && record) recordHint.textContent = record.pretty;
+  if (ghostHint && ghost) ghostHint.textContent = ghost.pretty;
+}
+
+function updateCursorFooter(): void {
+  const line = editor.currentLine();
+  footerRight.textContent = `Ln ${line.index + 1}`;
+}
+
+async function initialize(): Promise<void> {
+  try {
+    boot = await api.bootstrap();
+    notes = boot.notes;
+    const known = new Set(notes.map((note) => note.name));
+    // Tabs live in config.json. On upgrade the stored list is empty, so open
+    // every note instead of hiding old files.
+    openTabs = boot.config.open_tabs.filter((name) => known.has(name));
+    if (openTabs.length === 0) openTabs = notes.map((note) => note.name);
+    if (!openTabs.includes(boot.note)) openTabs.push(boot.note);
+    persistTabs();
+    applyNote(boot.note, boot.content, boot.temp_remaining_secs);
+    renderNotesCount();
+    updateFooter();
+    setSaveState(t("saved"), "saved");
+    void api
+      .ghostStatus()
+      .then((status) => setGhostBadge(status.active))
+      .catch((error) => console.error("[nori] ghost status failed", error));
+    applyLanguage(boot.config.language);
+    editor.focus();
+  } catch (error) {
+    setSaveState(t("cannotOpenNote"), "error");
+    console.error("[nori] bootstrap failed", error);
+  }
+
+  await onFocusEditor(() => {
+    editor.focus();
+    updateCursorFooter();
+  });
+  await onGhostChanged((status) => {
+    setGhostBadge(status.active);
+  });
+  await onNotesChanged(async () => {
+    notes = await api.listNotes();
+    renderNotesCount();
+    reconcileTabs();
+  });
+  await onToast((message, tone) => {
+    showToast(message, tone === "danger" ? "danger" : tone === "success" ? "success" : "info");
+  });
+  await onRecording((raw) => {
+    const payload = raw as unknown as RecordingPayload;
+    if (payload.state === "recording") {
+      window.__nori.setRecBadge(payload.seconds ?? 0, payload.level ?? 0.2);
+      return;
+    }
+    window.__nori.setRecBadge(null);
+    if (payload.message && payload.state !== "idle") {
+      showToast(payload.message, payload.state === "downloading" ? "info" : "info", 3200);
+    }
+  });
+  await onTranscription(async (raw) => {
+    const note = typeof raw.note === "string" ? raw.note : "";
+    if (note && note === activeName) {
+      await refreshActiveIfClean(note);
+    }
+  });
+
+  // Smart Clip / OCR / transcription write the note in Rust before emitting.
+  // Replace the whole buffer (and `lastSavedValue`) so the autosave debounce
+  // cannot overwrite the fresh file with stale editor text.
+  await onNoteUpdatedFromDisk(async (note, content) => {
+    if (note !== activeName) return;
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    saveQueued = false;
+    editor.setValue(content);
+    lastSavedValue = content;
+    setSaveState(t("saved"), "saved");
+    editor.setCalcLines([]);
+    scheduleCalc();
+    try {
+      notes = await api.listNotes();
+      renderNotesCount();
+    } catch (error) {
+      console.error("[nori] cannot refresh notes after disk update", error);
+    }
+    renderTabs();
+  });
+
+  await onTrayNewNote(() => {
+    void window.__nori.createNote();
+  });
+
+  await onOpenSettings(() => {
+    openSettings();
+  });
+
+  if (boot && !boot.config.onboarding_completed) {
+    openOnboarding();
+  }
+
+  window.setInterval(() => {
+    if (tempRemaining !== null && tempRemaining > 0) {
+      tempRemaining = Math.max(0, tempRemaining - 30);
+      renderTemp();
+    }
+  }, 30_000);
+
+  window.addEventListener("focus", () => {
+    const tag = document.activeElement?.tagName;
+    if (!tag || tag === "BODY" || tag === "TEXTAREA") {
+      editor.focus();
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    const meta = event.metaKey || event.ctrlKey;
+    if (event.code === "Escape") {
+      if (!allNotes.classList.contains("hidden")) {
+        hideAllNotes();
+        event.preventDefault();
+        return;
+      }
+      const overlay = overlayRoot.querySelector(".overlay:not(.hidden)");
+      if (overlay) {
+        overlay.dispatchEvent(new CustomEvent("nori:close"));
+      } else {
+        void flushSave().finally(() => api.hide());
+      }
+      event.preventDefault();
+      return;
+    }
+    if (meta && event.code === "KeyK") {
+      event.preventDefault();
+      openPalette();
+      return;
+    }
+    if (meta && event.code === "Comma") {
+      event.preventDefault();
+      openSettings();
+      return;
+    }
+    if (meta && event.code === "KeyS" && !event.shiftKey) {
+      event.preventDefault();
+      void flushSave();
+      return;
+    }
+    if (meta && event.code === "KeyN" && !event.shiftKey) {
+      event.preventDefault();
+      void createNoteFromUi();
+      return;
+    }
+    if (meta && event.code === "KeyW" && !event.shiftKey) {
+      event.preventDefault();
+      if (activeName) void closeTab(activeName);
+    }
+  });
+}
+
+// Expose a tiny internal surface for stage 2 overlays without a framework.
+declare global {
+  interface Window {
+    __nori: {
+      getBoot: () => Bootstrap;
+      getNotes: () => NoteMeta[];
+      getActive: () => string;
+      loadNote: (name: string) => Promise<void>;
+      createNote: (title?: string) => Promise<void>;
+      flushSave: () => Promise<void>;
+      refreshNotes: () => Promise<NoteMeta[]>;
+      reloadActive: () => Promise<void>;
+      setTempState: (secs: number | null) => void;
+      setGhostBadge: (active: boolean) => void;
+      setRecBadge: (seconds: number | null, level?: number) => void;
+      setConfig: (config: Bootstrap["config"]) => void;
+      applyLanguage: (language: Lang) => void;
+      editor: Editor;
+      overlayRoot: HTMLElement;
+    };
+  }
+}
+
+window.__nori = {
+  getBoot: () => boot as Bootstrap,
+  getNotes: () => notes,
+  getActive: () => activeName,
+  loadNote,
+  createNote: async (title = "Untitled") => {
+    await flushSave();
+    const meta = await api.createNote(title);
+    const result = await api.switchNote(meta.name);
+    notes = result.notes;
+    applyNote(result.note, result.content, result.temp_remaining_secs);
+    renderNotesCount();
+    editor.focus();
+  },
+  flushSave,
+  refreshNotes: async () => {
+    notes = await api.listNotes();
+    renderNotesCount();
+    reconcileTabs();
+    return notes;
+  },
+  reloadActive: async () => {
+    await refreshActiveIfClean(activeName);
+  },
+  setTempState: (secs) => {
+    tempRemaining = secs;
+    renderTemp();
+  },
+  setGhostBadge: (active) => {
+    setGhostBadge(active);
+  },
+  setRecBadge: (seconds, level = 0) => {
+    recBadge.classList.toggle("hidden", seconds === null);
+    if (seconds !== null) {
+      const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+      const ss = String(seconds % 60).padStart(2, "0");
+      const time = recBadge.querySelector<HTMLElement>("#rec-time");
+      if (time) time.textContent = `REC ${mm}:${ss}`;
+      recBadge.style.setProperty("--level", String(Math.min(1, Math.max(0.15, level))));
+    }
+  },
+  setConfig: (config) => {
+    if (boot) boot.config = config;
+    updateFooter();
+  },
+  applyLanguage: (language) => {
+    if (boot) boot.config.language = language;
+    applyLanguage(language);
+  },
+  editor,
+  overlayRoot,
+};
+
+noteCount.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleAllNotes();
+});
+
+allNotesNew.addEventListener("click", () => {
+  hideAllNotes();
+  void createNoteFromUi();
+});
+
+document.addEventListener("click", (event) => {
+  const target = event.target as Node | null;
+  if (allNotes.classList.contains("hidden") || !target) return;
+  if (allNotes.contains(target) || noteCount.contains(target)) return;
+  hideAllNotes();
+});
+
+void initialize();

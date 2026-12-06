@@ -1,0 +1,136 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type {
+  Bootstrap,
+  CalcLine,
+  ConfigView,
+  GhostStatus,
+  NoteMeta,
+  PermissionKind,
+  PermissionStatus,
+  QrResult,
+  RenameResult,
+  SaveResult,
+  SwitchResult,
+  TrayMode,
+} from "./types";
+
+export const api = {
+  bootstrap: () => invoke<Bootstrap>("bootstrap"),
+  saveNote: (name: string, content: string) =>
+    invoke<SaveResult>("save_note", { name, content }),
+  createNote: (title: string) => invoke<NoteMeta>("create_note", { title }),
+  renameNote: (name: string, title: string) =>
+    invoke<RenameResult>("rename_note", { name, title }),
+  deleteNote: (name: string) => invoke<SwitchResult>("delete_note", { name }),
+  switchNote: (name: string) => invoke<SwitchResult>("switch_note", { name }),
+  listNotes: (query?: string) =>
+    invoke<NoteMeta[]>("list_notes", { query: query ?? null }),
+  setTemp: (name: string, temp: boolean) =>
+    invoke<SaveResult>("set_temp", { name, temp }),
+  settings: () => invoke<ConfigView>("settings_snapshot"),
+  updateSettings: (
+    hotkeys: Record<string, string> | null,
+    ghostOpacity: number | null,
+    trayMode: TrayMode | null = null,
+    whisperModel: string | null = null,
+    language: "en" | "ru" | null = null,
+  ) =>
+    invoke<ConfigView>("update_settings", {
+      update: {
+        hotkeys,
+        ghost_opacity: ghostOpacity,
+        tray_mode: trayMode,
+        whisper_model: whisperModel,
+        language,
+      },
+    }),
+  hide: () => invoke<void>("hide_window"),
+  saveTabs: (tabs: string[], active: string) =>
+    invoke<ConfigView>("save_tabs", { tabs, active }),
+  completeOnboarding: () => invoke<ConfigView>("complete_onboarding"),
+  permissionStatus: () => invoke<PermissionStatus>("permission_status"),
+  requestPermission: (kind: PermissionKind) =>
+    invoke<PermissionStatus>("request_permission", { kind }),
+  show: () => invoke<void>("show_window"),
+  toggle: () => invoke<void>("toggle_window"),
+  quit: () => invoke<void>("quit_app"),
+  calculate: (lines: string[]) => invoke<CalcLine[]>("calculate_lines", { lines }),
+  toggleGhost: () => invoke<GhostStatus>("toggle_ghost"),
+  ghostStatus: () => invoke<GhostStatus>("ghost_status"),
+  smartClip: () => invoke<string>("smart_clip"),
+  ocr: () => invoke<string>("ocr_to_note"),
+  toggleRecording: () =>
+    invoke<{ recording: boolean; seconds: number }>("toggle_recording"),
+  qr: (text: string) => invoke<QrResult>("make_qr", { text }),
+  validateAccelerator: (input: string) =>
+    invoke<{ accelerator: string; pretty: string }>("validate_accelerator", { input }),
+  openNotesFolder: () => invoke<string>("open_notes_folder"),
+};
+
+export function onFocusEditor(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://focus-editor", handler);
+}
+
+export function onGlobalAction(
+  handler: (action: string) => void,
+): Promise<UnlistenFn> {
+  return listen<string>("nori://global-action", (event) => handler(event.payload));
+}
+
+export function onNotesChanged(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://notes-changed", handler);
+}
+
+export function onNoteUpdatedFromDisk(
+  handler: (note: string, content: string) => void,
+): Promise<UnlistenFn> {
+  return listen<{ note: string; content: string }>(
+    "nori://note-updated-from-disk",
+    (event) => handler(event.payload.note, event.payload.content),
+  );
+}
+
+export function onTrayNewNote(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://tray-new-note", handler);
+}
+
+export function onOpenSettings(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://open-settings", handler);
+}
+
+export function onToast(
+  handler: (message: string, tone: string) => void,
+): Promise<UnlistenFn> {
+  return listen<{ message: string; tone: string }>("nori://toast", (event) =>
+    handler(event.payload.message, event.payload.tone),
+  );
+}
+
+export function onRecording(
+  handler: (payload: Record<string, unknown>) => void,
+): Promise<UnlistenFn> {
+  return listen<Record<string, unknown>>("nori://recording", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onTranscription(
+  handler: (payload: Record<string, unknown>) => void,
+): Promise<UnlistenFn> {
+  return listen<Record<string, unknown>>("nori://transcription", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onNativeState(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://state-changed", handler);
+}
+
+export function onGhostChanged(
+  handler: (status: GhostStatus) => void,
+): Promise<UnlistenFn> {
+  return listen<GhostStatus>("nori://ghost-changed", (event) =>
+    handler(event.payload),
+  );
+}

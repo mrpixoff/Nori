@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- macOS HIG squircle: 824x824 centered at (100,100) -->
+    <clipPath id="squircle">
+      <rect x="100" y="100" width="824" height="824" rx="185" ry="185"/>
+    </clipPath>
+
+    <!-- Obsidian Matte background -->
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0"    stop-color="#16181D"/>
+      <stop offset="0.35" stop-color="#111215"/>
+      <stop offset="1"    stop-color="#0B0C0F"/>
+    </linearGradient>
+
+    <!-- Soft top glow -->
+    <radialGradient id="topGlow" cx="0.5" cy="-0.1" r="0.9">
+      <stop offset="0"   stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.02"/>
+      <stop offset="1"   stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Ghost body: light grey → cool grey -->
+    <linearGradient id="ghostGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0"   stop-color="#F4F5F8"/>
+      <stop offset="0.6" stop-color="#E2E5EC"/>
+      <stop offset="1"   stop-color="#CBD0DC"/>
+    </linearGradient>
+
+    <radialGradient id="ghostHighlight" cx="0.5" cy="0.15" r="0.6">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Indigo headphones -->
+    <linearGradient id="headphoneGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0"   stop-color="#7B85E8"/>
+      <stop offset="0.5" stop-color="#5E6AD2"/>
+      <stop offset="1"   stop-color="#4853B0"/>
+    </linearGradient>
+
+    <linearGradient id="cushionGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22252C"/>
+      <stop offset="1" stop-color="#101116"/>
+    </linearGradient>
+
+    <!-- Coral red glow for recording dot -->
+    <radialGradient id="redGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#F04438" stop-opacity="0.5"/>
+      <stop offset="1" stop-color="#F04438" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Soft matte shadow under ghost -->
+    <filter id="ghostShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="22"/>
+      <feOffset dx="0" dy="28"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.5"/></feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <filter id="cupShadow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="8"/>
+      <feOffset dx="0" dy="4"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.4"/></feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- ================= BACKGROUND + CONTENT, CLIPPED TO SQUIRCLE ================= -->
+  <g clip-path="url(#squircle)">
+    <!-- Scale interior (drawn at 1024 base) into the 824x824 squircle -->
+    <g transform="translate(100,100) scale(0.8046875)">
+
+      <!-- Background -->
+      <rect width="1024" height="1024" fill="url(#bgGrad)"/>
+      <rect width="1024" height="1024" fill="url(#topGlow)"/>
+
+      <!-- Floor contact shadow -->
+      <ellipse cx="512" cy="790" rx="230" ry="28" fill="#000000" opacity="0.45"/>
+
+      <!-- ================= HEADPHONE BAND (behind ghost) ================= -->
+      <path d="M 285,530 C 285,270 420,195 512,195 C 604,195 739,270 739,530"
+            fill="none" stroke="url(#headphoneGrad)" stroke-width="30" stroke-linecap="round"/>
+      <path d="M 285,530 C 285,270 420,195 512,195 C 604,195 739,270 739,530"
+            fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" opacity="0.12"/>
+
+      <!-- ================= NORI GHOST BODY ================= -->
+      <g filter="url(#ghostShadow)">
+        <path d="
+          M 300,500
+          Q 300,260 512,260
+          Q 724,260 724,500
+          L 724,720
+          Q 686,785 648,720
+          Q 610,785 572,720
+          Q 534,785 496,720
+          Q 458,785 420,720
+          Q 382,785 344,720
+          Q 322,760 300,720
+          Z
+        " fill="url(#ghostGrad)"/>
+      </g>
+
+      <!-- Matte top highlight on ghost -->
+      <path d="
+        M 320,510
+        Q 320,290 512,290
+        Q 704,290 704,510
+        L 704,560
+        Q 512,580 320,560
+        Z
+      " fill="url(#ghostHighlight)"/>
+
+      <!-- ================= HEADPHONE EARCUPS ================= -->
+      <g filter="url(#cupShadow)">
+        <ellipse cx="285" cy="530" rx="52" ry="80" fill="url(#headphoneGrad)"/>
+        <ellipse cx="285" cy="530" rx="36" ry="60" fill="url(#cushionGrad)"/>
+        <ellipse cx="272" cy="500" rx="14" ry="24" fill="#FFFFFF" opacity="0.12"/>
+
+        <ellipse cx="739" cy="530" rx="52" ry="80" fill="url(#headphoneGrad)"/>
+        <ellipse cx="739" cy="530" rx="36" ry="60" fill="url(#cushionGrad)"/>
+        <ellipse cx="726" cy="500" rx="14" ry="24" fill="#FFFFFF" opacity="0.12"/>
+      </g>
+
+      <!-- ================= NORI FACE ================= -->
+      <ellipse cx="440" cy="500" rx="26" ry="36" fill="#111215"/>
+      <ellipse cx="584" cy="500" rx="26" ry="36" fill="#111215"/>
+      <ellipse cx="448" cy="486" rx="8"  ry="10" fill="#FFFFFF"/>
+      <ellipse cx="592" cy="486" rx="8"  ry="10" fill="#FFFFFF"/>
+      <ellipse cx="432" cy="518" rx="4"  ry="5"  fill="#FFFFFF" opacity="0.65"/>
+      <ellipse cx="576" cy="518" rx="4"  ry="5"  fill="#FFFFFF" opacity="0.65"/>
+
+      <path d="M 493,572 Q 522,600 554,568"
+            fill="none" stroke="#111215" stroke-width="7" stroke-linecap="round"/>
+
+      <!-- ================= RECORDING BADGE (moved inward + reduced) ================= -->
+      <circle cx="810" cy="810" r="60" fill="url(#redGlow)"/>
+      <circle cx="810" cy="810" r="42" fill="#F04438" stroke="#111215" stroke-width="7"/>
+      <circle cx="798" cy="798" r="12" fill="#FF7A6E" opacity="0.7"/>
+
+    </g>
+  </g>
+
+  <!-- ================= INNER 2px BORDER (drawn on squircle edge) ================= -->
+  <rect x="101" y="101" width="822" height="822" rx="184" ry="184"
+        fill="none" stroke="#272A34" stroke-width="2"/>
+</svg>
