@@ -20,7 +20,8 @@
   <img src="https://img.shields.io/badge/Tauri-2-5E6AD2?style=flat-square&labelColor=111215" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Rust-native-5E6AD2?style=flat-square&labelColor=111215" alt="Rust native" />
   <img src="https://img.shields.io/badge/offline-first-5E6AD2?style=flat-square&labelColor=111215" alt="Offline first" />
-  <img src="https://img.shields.io/badge/size-~8%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="About 8 MB" />
+  <img src="https://img.shields.io/badge/DMG-~4%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="About 4 MB DMG" />
+  <img src="https://img.shields.io/badge/RAM-~100%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="About 100 MB RAM" />
 </p>
 
 **Nori** is a tiny, keyboard-first notebook for macOS. Press `⌥Space` and a focused editor appears above everything — no Dock icon, no account, no cloud. Math is evaluated as you type, calls are transcribed offline, and quotes or screen text from any app land in the right note.
@@ -37,7 +38,7 @@ It is built with Tauri 2, a small vanilla TypeScript frontend and native Rust mo
 - **Ghost overlay.** Fade the window to a click-through layer above full-screen apps. Perfect as a teleprompter or a cheat sheet during a call.
 - **Notes that behave like tabs.** Markdown files in `~/Documents/Nori`, autosaved 200 ms after you stop typing. Switch, rename, close and reopen tabs; temporary notes self-destruct after 24 hours.
 - **Bilingual by design.** Switch **EN | RU** in Settings and the whole app updates instantly: editor labels, palette, onboarding, toasts and the native menu-bar menu.
-- **Native and small.** A single signed `.app` of about 8 MB, no Electron, no background daemons.
+- **Native and small.** A ~4 MB DMG (~8 MB installed) that idles around 100 MB of RAM — no Electron, no background daemons, versus the 400–600 MB typical of Electron note apps.
 
 ### Screenshots
 
@@ -147,15 +148,16 @@ MIT — see [LICENSE](LICENSE).
   <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-5E6AD2?style=flat-square&labelColor=111215&logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Tauri-2-5E6AD2?style=flat-square&labelColor=111215" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Rust-native-5E6AD2?style=flat-square&labelColor=111215" alt="Rust native" />
-  <img src="https://img.shields.io/badge/offline-first-5E6AD2?style=flat-square&labelColor=111215" alt="Офлайн-первый" />
-  <img src="https://img.shields.io/badge/size-~8%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="Около 8 МБ" />
+  <img src="https://img.shields.io/badge/Nori-%D0%A0%D0%B0%D0%B1%D0%BE%D1%82%D0%B0%D0%B5%D1%82%20%D0%BE%D1%84%D0%BB%D0%B0%D0%B9%D0%BD-5E6AD2?style=flat-square&labelColor=111215" alt="Работает офлайн" />
+  <img src="https://img.shields.io/badge/DMG-~4%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="Около 4 МБ в DMG" />
+  <img src="https://img.shields.io/badge/RAM-~100%20MB-5E6AD2?style=flat-square&labelColor=111215" alt="Около 100 МБ RAM" />
 </p>
 
 **Nori** — крошечный блокнот для macOS, который живёт на одной горячей клавише. Нажмите `⌥Space` — и поверх всех окон появится сфокусированный редактор. Без иконки в Dock, без аккаунта и облака. Математика считается прямо во время набора, созвоны расшифровываются офлайн, а цитаты и текст с экрана из любого приложения попадают в нужную заметку.
 
 Внутри — Tauri 2, небольшой фронтенд на чистом TypeScript и нативные модули на Rust: `fend-core` для вычислений, `whisper-rs` для речи, Apple Vision для OCR, ScreenCaptureKit и `cpal` для звука.
 
-### Чем Nori отличается
+### Почему Nori?
 
 - **Живая математика прямо в тексте.** Каждая строка вычисляется через `fend-core`, результат появляется на мятном поле справа. Арифметика, числа в тексте, проценты, единицы измерения и офлайн-конвертация валют. Нажмите на результат или `Tab`, чтобы вставить его в заметку.
 - **Офлайн-расшифровка созвонов.** Системный звук и микрофон смешиваются, приводятся к 16 кГц моно, сохраняются в WAV и расшифровываются локально через Whisper. Аудио не покидает Mac.
@@ -164,8 +166,8 @@ MIT — see [LICENSE](LICENSE).
 - **Единая палитра команд.** `⌘K` ищет по названиям и содержимому заметок, запускает любые действия и закрывается до старта команды — поэтому Smart Clip и OCR работают с приложением позади Nori, а не с самим Nori.
 - **Режим призрака.** Окно становится полупрозрачным и пропускает клики, оставаясь поверх полноэкранных приложений. Удобно как телесуфлёр или шпаргалка на созвоне.
 - **Заметки как вкладки.** Markdown-файлы в `~/Documents/Nori`, автосохранение через 200 мс после остановки ввода. Вкладки можно переключать, переименовывать, закрывать и открывать снова; временные заметки удаляются через 24 часа.
-- **Двуязычность из коробки.** Переключатель **EN | RU** в настройках мгновенно меняет весь интерфейс: подписи, палитру, приветствие, уведомления и нативное меню в строке меню.
-- **Нативно и компактно.** Один подписанный `.app` примерно на 8 МБ. Без Electron и фоновых демонов.
+- **Двуязычность из коробки.** Переключатель **EN | RU** в настройках мгновенно меняет весь интерфейс: подписи, палитру, приветствие, уведомления и нативное меню в верхнем баре (Menu Bar).
+- **Нативно и компактно.** Один подписанный `.app` примерно на 8 МБ (~4 МБ в DMG) и около 100 МБ RAM в фоне. Без Electron и фоновых демонов — в отличие от заметок на Electron, которые обычно занимают 400–600 МБ.
 
 ### Скриншоты
 
@@ -206,7 +208,7 @@ Nori запускается скрытой. Нажмите `⌥Space`, чтоб�
 | Smart Clip | `⌘⇧C` | Цитата из активного приложения в заметку |
 | OCR области экрана | `⌘⇧S` | macOS Vision, с отметкой времени |
 | Режим призрака | `⌘⇧G` | Прозрачность и сквозные клики |
-| Закрыть окно / скрыть | `Esc` | Сначала закрывает палитру или настройки |
+| Закрыть панель / скрыть окно | `Esc` | Сначала закрывает палитру или настройки |
 
 Глобальные шорткаты используют **физические коды клавиш**, поэтому одинаково работают с русской, английской и любой другой раскладкой. Любую глобальную комбинацию можно переназначить в **Настройках**.
 

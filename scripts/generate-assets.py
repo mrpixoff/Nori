@@ -204,11 +204,11 @@ def banner(language: str) -> None:
 
     if language == "ru":
         tagline = ["Крошечный блокнот для macOS,", "который живёт на горячей клавише."]
-        chips = ["Живая математика (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~8 МБ"]
+        chips = ["Живая математика (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~4 МБ DMG", "~100 МБ RAM"]
         footer = "Tauri 2 · Rust · Apple Silicon · офлайн-первый"
     else:
         tagline = ["A tiny macOS notebook that lives", "behind one keyboard shortcut."]
-        chips = ["Live Math (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~8 MB"]
+        chips = ["Live Math (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~4 MB DMG", "~100 MB RAM"]
         footer = "Tauri 2 · Rust · Apple Silicon · offline-first"
 
     draw_text(base, (266, 100), "Nori", font(112, "Bold"), (*WHITE, 255))
@@ -219,11 +219,11 @@ def banner(language: str) -> None:
     for index, line in enumerate(tagline):
         draw_text(base, (268, 258 + index * 46), line, face, (*MUTED, 255))
 
-    chip_face = font(21, "Medium")
+    chip_face = font(20, "Medium")
     x, y = 266, 382
     for label in chips:
         needed = text_width(ImageDraw.Draw(base), label, chip_face) + 21 * 2 + 16
-        if x + needed > 930:
+        if x + needed > 990:
             x = 266
             y += 64
         x += chip(base, (x, y), label, chip_face) + 12
@@ -253,7 +253,7 @@ def social() -> None:
 
     chip_face = font(16, "Medium")
     x, y = 66, 300
-    for label in ["Live Math (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~8 MB"]:
+    for label in ["Live Math (fend)", "Whisper Large v3 Turbo", "Vision OCR", "Smart Clip", "~4 MB DMG", "~100 MB RAM"]:
         needed = text_width(ImageDraw.Draw(base), label, chip_face) + 21 * 2 + 16
         if x + needed > 590:
             x = 66
@@ -339,6 +339,11 @@ def main() -> None:
     missing = [path for path in (SHOTS, MASCOT) if not path.exists()]
     if missing:
         sys.exit(f"missing source material: {missing}")
+    if "--banners-only" in sys.argv:
+        banner("en")
+        banner("ru")
+        social()
+        return
     banner("en")
     banner("ru")
     social()
