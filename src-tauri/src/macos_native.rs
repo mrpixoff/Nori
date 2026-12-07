@@ -300,6 +300,73 @@ fn clipboard_write(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Return the clipboard image as PNG bytes. macOS screenshots are usually
+/// TIFF, so convert those with `sips`; copied PNGs are used directly.
+#[cfg(target_os = "macos")]
+pub fn clipboard_image_png() -> Option<Vec<u8>> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF};
+    let pasteboard = NSPasteboard::generalPasteboard();
+    unsafe {
+        if let Some(data) = pasteboard.dataForType(NSPasteboardTypePNG) {
+            let bytes = data.to_vec();
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
+        }
+        let data = pasteboard.dataForType(NSPasteboardTypeTIFF)?;
+        let raw = data.to_vec();
+        if raw.is_empty() {
+            return None;
+        }
+        let dir = std::env::temp_dir();
+        let stamp = std::process::id();
+        let tiff = dir.join(format!("nori-clipboard-{stamp}.tiff"));
+        let png = dir.join(format!("nori-clipboard-{stamp}.png"));
+        std::fs::write(&tiff, raw).ok()?;
+        let status = Command::new("sips")
+            .args([
+                "-s",
+                "format",
+                "png",
+                &tiff.to_string_lossy(),
+                "--out",
+                &png.to_string_lossy(),
+            ])
+            .status()
+            .ok()?;
+        let output = if status.success() {
+            std::fs::read(&png).ok()
+        } else {
+            None
+        };
+        let _ = std::fs::remove_file(&tiff);
+        let _ = std::fs::remove_file(&png);
+        output.filter(|bytes| !bytes.is_empty())
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn clipboard_image_png() -> Option<Vec<u8>> {
+    None
+}
+
+/// Move a file to the user's Trash with NSFileManager.
+#[cfg(target_os = "macos")]
+pub fn trash_path(path: &std::path::Path) -> Result<(), String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let manager = NSFileManager::defaultManager();
+    let value = NSString::from_str(&path.to_string_lossy());
+    let url = NSURL::fileURLWithPath(&value);
+    manager
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| error.localizedDescription().to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn trash_path(path: &std::path::Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|e| e.to_string())
+}
+
 fn escape_applescript(text: &str) -> String {
     text.replace('\\', "\\\\").replace('"', "\\\"")
 }

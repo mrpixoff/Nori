@@ -12,6 +12,7 @@ interface PaletteItem {
   icon: string;
   title: string;
   subtitle: string;
+  description?: string;
   badge?: string;
   active?: boolean;
   keywords?: string[];
@@ -289,6 +290,7 @@ export function openPalette(): void {
       kind: "note",
       icon: note.temp ? ICONS.clock : ICONS.file,
       title: note.title || note.name,
+      description: note.description || undefined,
       subtitle: `${note.name} · ${relativeTime(note.modified_ms)}${note.preview ? ` · ${note.preview}` : ""}`,
       badge: note.temp ? "TEMP" : undefined,
       active: note.name === window.__nori.getActive(),
@@ -337,6 +339,7 @@ export function openPalette(): void {
         <span class="palette-icon" aria-hidden="true">${item.icon}</span>
         <span class="palette-text">
           <span class="palette-title"></span>
+          <span class="palette-desc"></span>
           <span class="palette-subtitle"></span>
         </span>
         ${item.active ? `<span class="palette-current">${t("paletteCurrent")}</span>` : ""}
@@ -344,6 +347,9 @@ export function openPalette(): void {
         <span class="palette-enter">↵</span>
       `;
       row.querySelector<HTMLElement>(".palette-title")!.textContent = item.title;
+      const descEl = row.querySelector<HTMLElement>(".palette-desc")!;
+      descEl.textContent = item.description ?? "";
+      descEl.classList.toggle("hidden", !item.description);
       row.querySelector<HTMLElement>(".palette-subtitle")!.textContent = item.subtitle;
       row.addEventListener("mouseenter", () => {
         selected = index;

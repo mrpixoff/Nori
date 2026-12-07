@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mrpixoff/Nori/releases"><img src="https://img.shields.io/badge/version-0.1.0-5E6AD2?style=flat-square&labelColor=111215" alt="Version 0.1.0" /></a>
+  <a href="https://github.com/mrpixoff/Nori/releases"><img src="https://img.shields.io/badge/version-0.2.0-5E6AD2?style=flat-square&labelColor=111215" alt="Version 0.2.0" /></a>
   <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-5E6AD2?style=flat-square&labelColor=111215&logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Tauri-2-5E6AD2?style=flat-square&labelColor=111215" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Rust-native-5E6AD2?style=flat-square&labelColor=111215" alt="Rust native" />
@@ -36,7 +36,9 @@ It is built with Tauri 2, a small vanilla TypeScript frontend and native Rust mo
 - **Vision OCR.** Select any screen region; macOS Vision recognizes the text and appends it with a timestamp.
 - **One command palette.** `⌘K` searches note titles and contents, runs every action and closes before the command starts — so Smart Clip and OCR target the app behind Nori, not Nori itself.
 - **Ghost overlay.** Fade the window to a click-through layer above full-screen apps. Perfect as a teleprompter or a cheat sheet during a call.
-- **Notes that behave like tabs.** Markdown files in `~/Documents/Nori`, autosaved 200 ms after you stop typing. Switch, rename, close and reopen tabs; temporary notes self-destruct after 24 hours.
+- **Notes that behave like tabs.** Markdown files in `~/Documents/Nori`, autosaved 200 ms after you stop typing. Start a note with `# Heading` and the file and tab rename themselves; add `## Subtitle` and it appears under the note name in the `N notes` menu and `⌘K` palette. Right-click any tab or note for rename, hide and delete. Temporary notes self-destruct after 24 hours.
+- **Screenshots without friction.** Paste an image with `⌘V` or drop a PNG, JPG, WebP or GIF from Finder. Nori converts it to PNG, stores it in `~/Documents/Nori/Assets/`, inserts `![screenshot](Assets/…)` at the cursor and shows a compact inline preview — click to enlarge, hover to remove.
+- **Tabs that match your habits.** Choose whether the tab `×` hides the file or moves it to the Trash after confirmation, and optionally clean up notes untouched for 7, 14 or 30 days on launch.
 - **Bilingual by design.** Switch **EN | RU** in Settings and the whole app updates instantly: editor labels, palette, onboarding, toasts and the native menu-bar menu.
 - **Native and small.** A ~4 MB DMG (~8 MB installed) that idles around 100 MB of RAM — no Electron, no background daemons, versus the 400–600 MB typical of Electron note apps.
 
@@ -52,7 +54,7 @@ All screenshots are captured live from the real app with `screencapture -l <CGWi
 
 Requirements: **macOS 13 or newer on Apple Silicon**.
 
-1. Download `Nori_0.1.0_aarch64.dmg` from [**Releases**](https://github.com/mrpixoff/Nori/releases).
+1. Download `Nori_0.2.0_aarch64.dmg` from [**Releases**](https://github.com/mrpixoff/Nori/releases).
 2. Open the DMG and drag **Nori** into **Applications**.
 3. The build is signed locally, not notarized by Apple, so clear the quarantine flag once:
 
@@ -73,7 +75,7 @@ Nori starts hidden. Press `⌥Space` to summon it.
 | Command palette | `⌘K` | Search notes and run actions |
 | Settings | `⌘,` | Hotkeys, language, ghost opacity, Whisper model |
 | New note | `⌘N` | Opens a new tab |
-| Close tab | `⌘W` | The file stays in `~/Documents/Nori` |
+| Close tab | `⌘W` | Hides the tab by default; the file stays in `~/Documents/Nori` |
 | Save now | `⌘S` | Autosave already runs after 200 ms |
 | Start / stop recording | `⌘⇧R` | System audio + microphone |
 | Smart Clip | `⌘⇧C` | Quotes the frontmost app into the active note |
@@ -85,12 +87,14 @@ Global shortcuts use **physical key codes**, so they behave identically with Eng
 
 ### Recovering a closed note
 
-Closing a tab never deletes the file. To bring a note back:
+By default the tab `×` and `⌘W` only hide a tab — the Markdown file stays on disk. To bring a note back:
 
 - click the **`N notes`** counter in the top-right corner and pick it from the list, or
 - press **`⌘K`** and start typing the note name or any text inside it.
 
 The palette searches titles and full contents, so even a forgotten note is one query away.
+
+If you prefer destructive closing, set **Settings → Tabs & notes → Tab × button** to **Delete file**. Both `×` and the context-menu **Delete note** ask for confirmation and move the file to the macOS Trash. You can also right-click any tab or note to rename, hide or delete it.
 
 ### Whisper: lazy download, automatic unload
 
@@ -106,6 +110,7 @@ The palette searches titles and full contents, so even a forgotten note is one q
 | What | Where |
 | --- | --- |
 | Notes | `~/Documents/Nori/` |
+| Pasted images | `~/Documents/Nori/Assets/` |
 | Recordings | `~/Documents/Nori/Recordings/` |
 | Config | `~/.config/nori/config.json` |
 | Whisper models | `~/.cache/nori/models/` |
@@ -119,7 +124,7 @@ Requirements: macOS 13+, Node.js 20+, Rust, Xcode or Command Line Tools, and `cm
 ```bash
 npm install
 npm run build              # type-check + production frontend
-cd src-tauri && cargo test # Rust unit tests (74 passing)
+cd src-tauri && cargo test # Rust unit tests (82 passing)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 
@@ -144,7 +149,7 @@ MIT — see [LICENSE](LICENSE).
 </p>
 
 <p align="center">
-  <a href="https://github.com/mrpixoff/Nori/releases"><img src="https://img.shields.io/badge/version-0.1.0-5E6AD2?style=flat-square&labelColor=111215" alt="Версия 0.1.0" /></a>
+  <a href="https://github.com/mrpixoff/Nori/releases"><img src="https://img.shields.io/badge/version-0.2.0-5E6AD2?style=flat-square&labelColor=111215" alt="Версия 0.2.0" /></a>
   <img src="https://img.shields.io/badge/macOS-13%2B%20Apple%20Silicon-5E6AD2?style=flat-square&labelColor=111215&logo=apple&logoColor=white" alt="macOS 13+ Apple Silicon" />
   <img src="https://img.shields.io/badge/Tauri-2-5E6AD2?style=flat-square&labelColor=111215" alt="Tauri 2" />
   <img src="https://img.shields.io/badge/Rust-native-5E6AD2?style=flat-square&labelColor=111215" alt="Rust native" />
@@ -165,7 +170,9 @@ MIT — see [LICENSE](LICENSE).
 - **Vision OCR.** Выделите область экрана — macOS Vision распознает текст и добавит его с отметкой времени.
 - **Единая палитра команд.** `⌘K` ищет по названиям и содержимому заметок, запускает любые действия и закрывается до старта команды — поэтому Smart Clip и OCR работают с приложением позади Nori, а не с самим Nori.
 - **Режим призрака.** Окно становится полупрозрачным и пропускает клики, оставаясь поверх полноэкранных приложений. Удобно как телесуфлёр или шпаргалка на созвоне.
-- **Заметки как вкладки.** Markdown-файлы в `~/Documents/Nori`, автосохранение через 200 мс после остановки ввода. Вкладки можно переключать, переименовывать, закрывать и открывать снова; временные заметки удаляются через 24 часа.
+- **Заметки как вкладки.** Markdown-файлы в `~/Documents/Nori`, автосохранение через 200 мс после остановки ввода. Начните заметку с `# Заголовок` — файл и вкладка переименуются сами; добавьте `## Подзаголовок`, и он появится под названием заметки в меню `N заметок` и палитре `⌘K`. Правый клик по вкладке или заметке открывает переименование, скрытие и удаление. Временные заметки удаляются через 24 часа.
+- **Скриншоты без лишних движений.** Вставьте картинку через `⌘V` или перетащите PNG, JPG, WebP либо GIF из Finder. Nori конвертирует её в PNG, сохранит в `~/Documents/Nori/Assets/`, вставит `![screenshot](Assets/…)` в позицию курсора и покажет компактный предпросмотр — клик для увеличения, наведение для удаления.
+- **Вкладки под ваш привычный сценарий.** Выберите, что делает `×` на вкладке: скрывает файл или перемещает его в Корзину после подтверждения. А ещё можно автоматически убирать заметки, не изменявшиеся 7, 14 или 30 дней.
 - **Двуязычность из коробки.** Переключатель **EN | RU** в настройках мгновенно меняет весь интерфейс: подписи, палитру, приветствие, уведомления и нативное меню в верхнем баре (Menu Bar).
 - **Нативно и компактно.** Один подписанный `.app` примерно на 8 МБ (~4 МБ в DMG) и около 100 МБ RAM в фоне. Без Electron и фоновых демонов — в отличие от заметок на Electron, которые обычно занимают 400–600 МБ.
 
@@ -181,7 +188,7 @@ MIT — see [LICENSE](LICENSE).
 
 Требования: **macOS 13 или новее, Apple Silicon**.
 
-1. Скачайте `Nori_0.1.0_aarch64.dmg` из раздела [**Releases**](https://github.com/mrpixoff/Nori/releases).
+1. Скачайте `Nori_0.2.0_aarch64.dmg` из раздела [**Releases**](https://github.com/mrpixoff/Nori/releases).
 2. Откройте DMG и перетащите **Nori** в **Applications**.
 3. Сборка подписана локально и не нотаризована Apple, поэтому один раз снимите quarantine-флаг:
 
@@ -202,7 +209,7 @@ Nori запускается скрытой. Нажмите `⌥Space`, чтоб�
 | Палитра команд | `⌘K` | Поиск заметок и запуск действий |
 | Настройки | `⌘,` | Клавиши, язык, прозрачность, модель Whisper |
 | Новая заметка | `⌘N` | Открывается новой вкладкой |
-| Закрыть вкладку | `⌘W` | Файл остаётся в `~/Documents/Nori` |
+| Закрыть вкладку | `⌘W` | По умолчанию скрывает вкладку, файл остаётся в `~/Documents/Nori` |
 | Сохранить сейчас | `⌘S` | Автосохранение уже работает через 200 мс |
 | Начать / остановить запись | `⌘⇧R` | Системный звук + микрофон |
 | Smart Clip | `⌘⇧C` | Цитата из активного приложения в заметку |
@@ -214,12 +221,14 @@ Nori запускается скрытой. Нажмите `⌥Space`, чтоб�
 
 ### Как вернуть закрытую заметку
 
-Закрытие вкладки не удаляет файл. Чтобы вернуть заметку:
+По умолчанию `×` на вкладке и `⌘W` только скрывают вкладку — markdown-файл остаётся на диске. Чтобы вернуть заметку:
 
 - нажмите счётчик **`N заметок`** в правом верхнем углу и выберите её из списка, или
 - нажмите **`⌘K`** и начните вводить название или любой текст из заметки.
 
 Палитра ищет и по заголовкам, и по полному содержимому, поэтому даже забытая заметка находится за один запрос.
+
+Если нужно закрывать с удалением, выберите **Настройки → Вкладки и заметки → Кнопка × на вкладке → Удалить файл**. И `×`, и пункт **Удалить заметку** в контекстном меню спросят подтверждение и переместят файл в Корзину macOS. Правый клик по любой вкладке или заметке также открывает переименование и скрытие.
 
 ### Whisper: ленивая загрузка и выгрузка из RAM
 
@@ -235,6 +244,7 @@ Nori запускается скрытой. Нажмите `⌥Space`, чтоб�
 | Что | Где |
 | --- | --- |
 | Заметки | `~/Documents/Nori/` |
+| Вставленные картинки | `~/Documents/Nori/Assets/` |
 | Записи | `~/Documents/Nori/Recordings/` |
 | Конфиг | `~/.config/nori/config.json` |
 | Модели Whisper | `~/.cache/nori/models/` |
@@ -248,7 +258,7 @@ Nori запускается скрытой. Нажмите `⌥Space`, чтоб�
 ```bash
 npm install
 npm run build              # проверка типов + production-сборка фронтенда
-cd src-tauri && cargo test # юнит-тесты Rust (74 проходят)
+cd src-tauri && cargo test # юнит-тесты Rust (82 проходят)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 

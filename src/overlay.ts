@@ -118,7 +118,28 @@ export async function showQr(text: string): Promise<void> {
   overlay.append(panel);
 }
 
-export function showConfirm(message: string): Promise<boolean> {
+export function showImage(src: string, alt = t("imagePreview")): void {
+  const overlay = createOverlay("image-overlay", () => undefined, true);
+  const panel = document.createElement("div");
+  panel.className = "image-lightbox";
+  panel.innerHTML = `
+    <div class="image-lightbox-head">
+      <span class="image-lightbox-title"></span>
+      <button class="icon-button" data-image-close aria-label="${t("close")}">✕</button>
+    </div>
+    <div class="image-lightbox-frame"><img alt="" /></div>
+  `;
+  panel.querySelector<HTMLElement>(".image-lightbox-title")!.textContent = alt;
+  panel.querySelector<HTMLImageElement>("img")!.src = src;
+  for (const button of Array.from(panel.querySelectorAll("[data-image-close]"))) {
+    button.addEventListener("click", () =>
+      overlay.dispatchEvent(new CustomEvent("nori:close")),
+    );
+  }
+  overlay.append(panel);
+}
+
+export function showConfirm(message: string, confirmLabel = t("confirm")): Promise<boolean> {
   return new Promise((resolve) => {
     const overlay = createOverlay("confirm-overlay", () => {
       resolve(false);
@@ -129,7 +150,7 @@ export function showConfirm(message: string): Promise<boolean> {
       <p class="confirm-message"></p>
       <div class="qr-actions">
         <button class="button subtle" data-cancel>${t("cancel")}</button>
-        <button class="button danger" data-ok>${t("confirm")}</button>
+        <button class="button danger" data-ok>${confirmLabel}</button>
       </div>
     `;
     panel.querySelector<HTMLElement>(".confirm-message")!.textContent = message;

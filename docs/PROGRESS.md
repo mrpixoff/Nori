@@ -141,6 +141,31 @@ Nori/
 - Verified: `npm run build`, `cargo test` (59 passing), warning-free
   `cargo check`, release `Nori.app` rebuilt and installed.
 
+### Stage 8 — v0.2.0: naming, subtitles, images, tab actions
+- **Auto-rename from the first heading** — autosave reads a first-line
+  `# Heading`, sanitizes `/ : \ * ? " < > |`, preserves `#`, allocates `-2`,
+  `-3` on collisions, and never renames on an empty heading or a `##` line.
+  The active note, persisted tabs and dropdown follow the new file name.
+- **Descriptions** — the first `## Subtitle` is exposed as `NoteMeta.description`
+  and rendered in gray under the note name in the `N notes` dropdown and the
+  `⌘K` palette.
+- **Images** — `⌘V` reads `NSPasteboard` PNG/TIFF (TIFF converted with `sips`);
+  Finder drops accept PNG/JPG/JPEG/WebP/GIF. Files land in
+  `~/Documents/Nori/Assets/<timestamp>.png`, a `![screenshot](Assets/…)` line is
+  inserted at the cursor, and a compact inline preview supports click-to-enlarge
+  and remove. Tauri's asset protocol is scoped to `$HOME/Documents/Nori/**`.
+- **Tab & note context menus** — right-click a tab or dropdown item for
+  Rename, Hide tab and Delete note (EN/RU). Delete confirms and moves the file
+  to the macOS Trash via `NSFileManager.trashItemAtURL`.
+- **Settings** — new config v6 fields `close_button_mode` (`hide` default /
+  `delete`) and `auto_delete_days` (Off / 7 / 14 / 30). Old notes are purged on
+  launch, always preserving the active note and temporary-note lifecycle.
+- **Motion** — 120–150 ms ease-out transitions for new tabs, context menus and
+  image previews; the Obsidian Matte palette is unchanged.
+- Verified: `npm run build`, `cargo test` (82 passing), live paste/preview,
+  auto-rename, context menu, Trash delete, settings persistence and signed
+  `Nori.app` build.
+
 ## Next step
 
 Project complete. Rebuild with `npm run tauri build` after granting macOS

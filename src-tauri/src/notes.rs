@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub const NOTE_EXT: &str = "md";
 pub const TEMP_TTL_HOURS: i64 = 24;
+pub const ASSETS_DIR: &str = "Assets";
+pub const MAX_DESCRIPTION_LEN: usize = 120;
 const META_FILE: &str = "notes-meta.json";
 const MAX_TITLE_LEN: usize = 80;
 
@@ -15,6 +17,7 @@ const MAX_TITLE_LEN: usize = 80;
 pub struct NoteMeta {
     pub name: String,
     pub title: String,
+    pub description: String,
     pub modified_ms: i64,
     pub size: u64,
     pub temp: bool,
@@ -99,7 +102,10 @@ impl NotesStore {
             .map_err(|e| format!("cannot write note metadata: {e}"))
     }
 
-    pub fn sanitize_title(title: &str) -> String {
+    /// Clean a heading for use as a file name. Returns `None` when nothing
+    /// meaningful is left, so auto-rename can never turn a note into
+    /// `Untitled.md` just because the user typed `#`.
+    pub fn sanitize_title_opt(title: &str) -> Option<String> {
         let trimmed = title.trim().trim_end_matches(".md");
         let mut out = String::with_capacity(trimmed.len());
         for ch in trimmed.chars() {
@@ -107,16 +113,22 @@ impl NotesStore {
                 continue;
             }
             match ch {
-                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '#' => out.push('-'),
+                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => out.push('-'),
                 _ => out.push(ch),
             }
         }
         let cleaned = out.trim().trim_matches('.').trim();
-        let mut result: String = cleaned.chars().take(MAX_TITLE_LEN).collect();
+        let result: String = cleaned.chars().take(MAX_TITLE_LEN).collect();
+        let result = result.trim().trim_matches('.').trim().to_string();
         if result.is_empty() {
-            result = "Untitled".into();
+            None
+        } else {
+            Some(result)
         }
-        result
+    }
+
+    pub fn sanitize_title(title: &str) -> String {
+        Self::sanitize_title_opt(title).unwrap_or_else(|| "Untitled".into())
     }
 
     fn valid_name(name: &str) -> bool {
@@ -194,9 +206,11 @@ impl NotesStore {
                 .filter(|line| !line.is_empty())
                 .unwrap_or_else(|| name.trim_end_matches(".md"))
                 .to_string();
+            let description = parse_description(&content);
             notes.push(NoteMeta {
                 name,
                 title,
+                description,
                 modified_ms,
                 size: meta.len(),
                 temp: sidecar.temp,
@@ -219,9 +233,19 @@ impl NotesStore {
         let path = self.path_for(name)?;
         crate::config::atomic_write(&path, content.as_bytes())
             .map_err(|e| format!("cannot save {name}: {e}"))?;
+
+        // A first line like `# Meeting notes` owns the file name. Empty or
+        // missing headings (including a lone `#`) never rename anything.
+        let mut current = name.to_string();
+        if let Some(heading) = first_line_heading(content) {
+            if let Some(base) = Self::sanitize_title_opt(&heading) {
+                current = self.rename(&current, &base)?;
+            }
+        }
+
         let now = Utc::now().timestamp_millis();
         let mut db = self.load_meta();
-        let sidecar = db.notes.entry(name.to_string()).or_insert(NoteSidecar {
+        let sidecar = db.notes.entry(current.clone()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
         });
@@ -236,7 +260,7 @@ impl NotesStore {
         );
         self.save_meta(&db)?;
         Ok(SaveResult {
-            name: name.to_string(),
+            name: current,
             saved_ms: now,
             size: content.len() as u64,
             temp,
@@ -250,7 +274,7 @@ impl NotesStore {
         let mut candidate = format!("{base}.md");
         let mut counter = 2;
         while self.exists(&candidate) {
-            candidate = format!("{base} {counter}.md");
+            candidate = format!("{base}-{counter}.md");
             counter += 1;
             if counter > 9999 {
                 return Err("cannot allocate a new note name".into());
@@ -286,7 +310,7 @@ impl NotesStore {
         let mut candidate = format!("{base}.md");
         let mut counter = 2;
         while candidate != name && self.exists(&candidate) {
-            candidate = format!("{base} {counter}.md");
+            candidate = format!("{base}-{counter}.md");
             counter += 1;
             if counter > 9999 {
                 return Err("cannot allocate a new note name".into());
@@ -318,6 +342,178 @@ impl NotesStore {
             self.save_meta(&db)?;
         }
         Ok(())
+    }
+
+    /// Move a note to the macOS Trash, falling back to a permanent delete only
+    /// when Trash is unavailable.
+    pub fn delete_to_trash(&self, name: &str) -> Result<(), String> {
+        let path = self.path_for(name)?;
+        if !path.is_file() {
+            return Err(format!("note {name} does not exist"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if crate::macos_native::trash_path(&path).is_err() {
+                fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))?;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))?;
+        }
+        let mut db = self.load_meta();
+        if db.notes.remove(name).is_some() {
+            self.save_meta(&db)?;
+        }
+        Ok(())
+    }
+
+    /// Delete notes whose file modification time is older than `days`. The
+    /// active note is always preserved. `0` disables the sweep.
+    pub fn purge_inactive(&self, days: u32, keep: Option<&str>) -> Result<Vec<String>, String> {
+        if days == 0 {
+            return Ok(Vec::new());
+        }
+        self.ensure_root()?;
+        let cutoff = Utc::now() - Duration::days(days as i64);
+        let cutoff_ms = cutoff.timestamp_millis();
+        let mut removed = Vec::new();
+        let entries = fs::read_dir(&self.root)
+            .map_err(|e| format!("cannot list {}: {e}", self.root.display()))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let is_note = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.eq_ignore_ascii_case(NOTE_EXT))
+                .unwrap_or(false);
+            if !is_note {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                continue;
+            };
+            if keep == Some(name.as_str()) {
+                continue;
+            }
+            let modified_ms = fs::metadata(&path)
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            if modified_ms > 0 && modified_ms <= cutoff_ms {
+                if fs::remove_file(&path).is_ok() {
+                    removed.push(name);
+                }
+            }
+        }
+        if !removed.is_empty() {
+            let mut db = self.load_meta();
+            for name in &removed {
+                db.notes.remove(name);
+            }
+            self.save_meta(&db)?;
+        }
+        Ok(removed)
+    }
+
+    pub fn assets_dir(&self) -> PathBuf {
+        self.root.join(ASSETS_DIR)
+    }
+
+    fn next_asset_path(&self) -> Result<PathBuf, String> {
+        let dir = self.assets_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let mut name = format!("{stamp}.png");
+        let mut counter = 2;
+        while dir.join(&name).exists() {
+            name = format!("{stamp}-{counter}.png");
+            counter += 1;
+            if counter > 9999 {
+                return Err("cannot allocate an asset name".into());
+            }
+        }
+        Ok(dir.join(name))
+    }
+
+    /// Persist raw PNG bytes under `Assets/` and return the relative markdown
+    /// path, e.g. `Assets/20261207-143002.png`.
+    pub fn save_image_bytes(&self, bytes: &[u8]) -> Result<String, String> {
+        let path = self.next_asset_path()?;
+        fs::write(&path, bytes).map_err(|e| format!("cannot save image: {e}"))?;
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "invalid asset name".to_string())?;
+        Ok(format!("{ASSETS_DIR}/{name}"))
+    }
+
+    /// Import a dropped image. PNG files are copied as-is; JPEG/WebP/GIF are
+    /// converted to PNG with macOS `sips` so the note always points at `.png`.
+    pub fn save_image_file(&self, source: &Path) -> Result<String, String> {
+        if !source.is_file() {
+            return Err(format!("image {} does not exist", source.display()));
+        }
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .ok_or_else(|| "unsupported image".to_string())?;
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+            return Err(format!("unsupported image type: .{ext}"));
+        }
+        let dest = self.next_asset_path()?;
+        if ext == "png" {
+            fs::copy(source, &dest).map_err(|e| format!("cannot copy image: {e}"))?;
+        } else {
+            let status = std::process::Command::new("sips")
+                .args([
+                    "-s",
+                    "format",
+                    "png",
+                    &source.to_string_lossy(),
+                    "--out",
+                    &dest.to_string_lossy(),
+                ])
+                .status()
+                .map_err(|e| format!("cannot convert image: {e}"))?;
+            if !status.success() || !dest.is_file() {
+                return Err("cannot convert this image to PNG".into());
+            }
+        }
+        let name = dest
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "invalid asset name".to_string())?;
+        Ok(format!("{ASSETS_DIR}/{name}"))
+    }
+
+    /// Resolve an `Assets/...` reference to an absolute path, refusing any
+    /// path that escapes the assets directory.
+    pub fn asset_path(&self, relative: &str) -> Result<PathBuf, String> {
+        let trimmed = relative.trim();
+        let Some(name) = trimmed.strip_prefix(&format!("{ASSETS_DIR}/")) else {
+            return Err(format!("invalid asset path: {relative}"));
+        };
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err(format!("invalid asset path: {relative}"));
+        }
+        let path = self.assets_dir().join(name);
+        if !path.is_file() {
+            return Err(format!("asset {relative} does not exist"));
+        }
+        Ok(path)
+    }
+
+    pub fn delete_asset(&self, relative: &str) -> Result<(), String> {
+        let path = self.asset_path(relative)?;
+        fs::remove_file(&path).map_err(|e| format!("cannot delete asset: {e}"))
     }
 
     pub fn set_temp(&self, name: &str, temp: bool) -> Result<SaveResult, String> {
@@ -428,6 +624,26 @@ fn system_time_ms(time: Option<std::time::SystemTime>) -> i64 {
         .unwrap_or(0)
 }
 
+fn first_line_heading(content: &str) -> Option<String> {
+    let first = content.lines().next()?;
+    let first = first.trim_start_matches('\u{feff}').trim_start();
+    first
+        .strip_prefix("# ")
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+fn parse_description(content: &str) -> String {
+    let description = content
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix("## "))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .unwrap_or_default();
+    description.chars().take(MAX_DESCRIPTION_LEN).collect()
+}
+
 fn make_preview(content: &str) -> String {
     let plain: String = content
         .lines()
@@ -501,7 +717,7 @@ mod tests {
         let first = store.create("Daily note").unwrap();
         let second = store.create("Daily note").unwrap();
         assert_eq!(first.name, "Daily note.md");
-        assert_eq!(second.name, "Daily note 2.md");
+        assert_eq!(second.name, "Daily note-2.md");
     }
 
     #[test]
@@ -516,12 +732,12 @@ mod tests {
         assert_eq!(store.read("New name.md").unwrap(), "# Old\n\nkeep me\n");
 
         let collision = store.rename("New name.md", "Taken").unwrap();
-        assert_eq!(collision, "Taken 2.md");
+        assert_eq!(collision, "Taken-2.md");
         assert!(store.exists("Taken.md"));
-        assert_eq!(store.read("Taken 2.md").unwrap(), "# Old\n\nkeep me\n");
+        assert_eq!(store.read("Taken-2.md").unwrap(), "# Old\n\nkeep me\n");
 
         // Renaming to the same title is a no-op.
-        assert_eq!(store.rename("Taken 2.md", "Taken 2").unwrap(), "Taken 2.md");
+        assert_eq!(store.rename("Taken-2.md", "Taken-2").unwrap(), "Taken-2.md");
     }
 
     #[test]
@@ -620,6 +836,129 @@ mod tests {
         store.save("New.md", "new").unwrap();
         let notes = store.list().unwrap();
         assert_eq!(notes[0].name, "New.md");
+    }
+
+    #[test]
+    fn autosave_renames_by_first_heading() {
+        let (_dir, store) = store();
+        store.create("Untitled").unwrap();
+        let saved = store
+            .save(
+                "Untitled.md",
+                "# Project Alpha\n\n## A calm description\n\nship it\n",
+            )
+            .unwrap();
+        assert_eq!(saved.name, "Project Alpha.md");
+        assert!(!store.exists("Untitled.md"));
+        assert!(store.exists("Project Alpha.md"));
+
+        // Saving again with the same heading is a no-op.
+        let again = store.save("Project Alpha.md", "# Project Alpha\n\nmore\n").unwrap();
+        assert_eq!(again.name, "Project Alpha.md");
+    }
+
+    #[test]
+    fn empty_heading_never_breaks_the_file_name() {
+        let (_dir, store) = store();
+        store.save("Keep me.md", "just text").unwrap();
+        assert_eq!(store.save("Keep me.md", "#\n").unwrap().name, "Keep me.md");
+        assert_eq!(store.save("Keep me.md", "#   \nbody").unwrap().name, "Keep me.md");
+        assert_eq!(store.save("Keep me.md", "## Only subtitle\n").unwrap().name, "Keep me.md");
+        assert!(store.exists("Keep me.md"));
+    }
+
+    #[test]
+    fn auto_rename_sanitizes_and_uses_dash_suffix_on_collision() {
+        let (_dir, store) = store();
+        store.save("Taken.md", "# Taken\n").unwrap();
+        store.save("Draft.md", "# Draft\n").unwrap();
+        let saved = store
+            .save("Draft.md", "# a/b:c*? \"quoted\" <tag> | pipe\n")
+            .unwrap();
+        assert_eq!(saved.name, "a-b-c-- -quoted- -tag- - pipe.md");
+
+        // `#` itself is a legal filename character and is preserved.
+        let hashed = store.save("Hash.md", "# C# notes\n").unwrap();
+        assert_eq!(hashed.name, "C# notes.md");
+
+        // Colliding headings get `-2`, then `-3`.
+        let collision = store.save("C# notes.md", "# Taken\n").unwrap();
+        assert_eq!(collision.name, "Taken-2.md");
+        let third = store
+            .save("Another.md", "# Taken\n")
+            .unwrap();
+        assert_eq!(third.name, "Taken-3.md");
+        assert!(store.exists("Taken.md"));
+    }
+
+    #[test]
+    fn list_exposes_the_first_description_subtitle() {
+        let (_dir, store) = store();
+        store
+            .save(
+                "Brief.md",
+                "# Weekly brief\n\n## Product and design notes\n\nbody\n",
+            )
+            .unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed[0].title, "Weekly brief");
+        assert_eq!(listed[0].description, "Product and design notes");
+
+        store.save("Plain.md", "# Plain\n\nno subtitle\n").unwrap();
+        let plain = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|note| note.name == "Plain.md")
+            .unwrap();
+        assert!(plain.description.is_empty());
+    }
+
+    #[test]
+    fn purges_inactive_notes_by_modification_time() {
+        let (dir, store) = store();
+        store.save("Fresh.md", "# Fresh\n").unwrap();
+        store.save("Stale.md", "# Stale\n").unwrap();
+        store.save("Kept.md", "# Kept\n").unwrap();
+
+        // Backdate two files by hand.
+        let old = std::time::SystemTime::now() - StdDuration::from_secs(20 * 24 * 3600);
+        for name in ["Stale.md", "Kept.md"] {
+            let file = fs::File::options()
+                .write(true)
+                .open(dir.path().join("notes").join(name))
+                .unwrap();
+            file.set_modified(old).unwrap();
+        }
+
+        let removed = store.purge_inactive(14, Some("Kept.md")).unwrap();
+        assert_eq!(removed, vec!["Stale.md".to_string()]);
+        assert!(!store.exists("Stale.md"));
+        assert!(store.exists("Kept.md"));
+        assert!(store.exists("Fresh.md"));
+
+        // 0 disables the sweep.
+        assert!(store.purge_inactive(0, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn stores_images_in_assets_and_resolves_them_safely() {
+        let (_dir, store) = store();
+        let png = b"\x89PNG\r\n\x1a\nfake".to_vec();
+        let relative = store.save_image_bytes(&png).unwrap();
+        assert!(relative.starts_with("Assets/"));
+        assert!(relative.ends_with(".png"));
+        let absolute = store.asset_path(&relative).unwrap();
+        assert_eq!(fs::read(&absolute).unwrap(), png);
+        assert!(store.asset_path("../config.json").is_err());
+        assert!(store.asset_path("Assets/../notes.md").is_err());
+
+        // A second image in the same second gets a `-2` suffix.
+        let second = store.save_image_bytes(&png).unwrap();
+        assert_ne!(relative, second);
+
+        store.delete_asset(&relative).unwrap();
+        assert!(store.asset_path(&relative).is_err());
     }
 
     #[test]

@@ -11,7 +11,7 @@ mod qr;
 mod transcribe;
 mod tray;
 
-use config::{Action, Hotkeys, Language, NoriConfig, TrayMode};
+use config::{Action, CloseButtonMode, Hotkeys, Language, NoriConfig, TrayMode};
 use hotkeys::HotkeyService;
 use notes::{NoteMeta, NotesStore, SaveResult};
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,8 @@ pub struct ConfigView {
     pub active_tab: Option<String>,
     pub onboarding_completed: bool,
     pub language: Language,
+    pub close_button_mode: CloseButtonMode,
+    pub auto_delete_days: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -57,6 +59,7 @@ pub struct Bootstrap {
     pub config: ConfigView,
     pub temp_remaining_secs: Option<i64>,
     pub saved_ms: i64,
+    pub notes_root: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +99,8 @@ pub struct SettingsUpdate {
     pub tray_mode: Option<TrayMode>,
     pub whisper_model: Option<String>,
     pub language: Option<Language>,
+    pub close_button_mode: Option<CloseButtonMode>,
+    pub auto_delete_days: Option<u32>,
 }
 
 fn config_view(config: &NoriConfig) -> ConfigView {
@@ -119,6 +124,8 @@ fn config_view(config: &NoriConfig) -> ConfigView {
         active_tab: config.active_tab.clone(),
         onboarding_completed: config.onboarding_completed,
         language: config.language,
+        close_button_mode: config.close_button_mode,
+        auto_delete_days: config.auto_delete_days,
     }
 }
 
@@ -165,6 +172,7 @@ fn bootstrap_for(state: &AppState) -> Result<Bootstrap, String> {
         config: config_view(&config),
         temp_remaining_secs,
         saved_ms,
+        notes_root: state.notes.root().display().to_string(),
     })
 }
 
@@ -175,11 +183,35 @@ fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
 
 #[tauri::command]
 fn save_note(
+    app: AppHandle,
     state: State<'_, AppState>,
     name: String,
     content: String,
 ) -> Result<SaveResult, String> {
     let result = state.notes.save(&name, &content)?;
+    if result.name != name {
+        // Autosave renamed the file from its `# heading`. Keep the active note
+        // and persisted tabs pointing at the new name.
+        {
+            let mut active = state
+                .active_note
+                .lock()
+                .map_err(|_| "state poisoned".to_string())?;
+            if active.as_deref() == Some(name.as_str()) {
+                *active = Some(result.name.clone());
+            }
+        }
+        persist_active_note(&state);
+        mutate_tabs(&state, |config| {
+            if let Some(tab) = config.open_tabs.iter_mut().find(|tab| **tab == name) {
+                *tab = result.name.clone();
+            }
+            if config.active_tab.as_deref() == Some(name.as_str()) {
+                config.active_tab = Some(result.name.clone());
+            }
+        });
+        let _ = app.emit("nori://notes-changed", ());
+    }
     Ok(result)
 }
 
@@ -241,6 +273,7 @@ fn delete_note(
     app: AppHandle,
     state: State<'_, AppState>,
     name: String,
+    permanent: Option<bool>,
 ) -> Result<SwitchResult, String> {
     let was_active = state
         .active_note
@@ -248,7 +281,11 @@ fn delete_note(
         .map_err(|_| "state poisoned".to_string())?
         .as_deref()
         == Some(name.as_str());
-    state.notes.delete(&name)?;
+    if permanent.unwrap_or(false) {
+        state.notes.delete(&name)?;
+    } else {
+        state.notes.delete_to_trash(&name)?;
+    }
     if was_active {
         let remaining = state.notes.list()?;
         let next = match remaining.first() {
@@ -363,6 +400,12 @@ fn update_settings(
     }
     if let Some(language) = update.language {
         config.language = language;
+    }
+    if let Some(mode) = update.close_button_mode {
+        config.close_button_mode = mode;
+    }
+    if let Some(days) = update.auto_delete_days {
+        config.auto_delete_days = days;
     }
     config.normalize();
 
@@ -540,6 +583,27 @@ fn open_notes_folder(state: State<'_, AppState>) -> Result<String, String> {
     Ok(path)
 }
 
+/// Save the image currently on the macOS pasteboard and return its relative
+/// markdown path. `None` means the pasteboard does not hold an image.
+#[tauri::command]
+fn save_clipboard_image(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    match macos_native::clipboard_image_png() {
+        Some(bytes) => Ok(Some(state.notes.save_image_bytes(&bytes)?)),
+        None => Ok(None),
+    }
+}
+
+/// Import a file dropped onto the Nori window, converting it to PNG.
+#[tauri::command]
+fn import_image(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    state.notes.save_image_file(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn delete_asset(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    state.notes.delete_asset(&path)
+}
+
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.center();
@@ -608,6 +672,9 @@ fn init_active_note(store: &NotesStore, config: &mut NoriConfig) -> Result<Strin
     // excluded so a user never loses the note they are staring at.
     let keep = config.active_note.clone();
     let _ = store.purge_expired(keep.as_deref());
+    if config.auto_delete_days > 0 {
+        let _ = store.purge_inactive(config.auto_delete_days, keep.as_deref());
+    }
 
     if let Some(name) = config.active_note.as_deref() {
         if store.exists(name) {
@@ -743,6 +810,9 @@ pub fn run() {
             toggle_window,
             quit_app,
             open_notes_folder,
+            save_clipboard_image,
+            import_image,
+            delete_asset,
             validate_accelerator,
             make_qr,
             toggle_ghost,

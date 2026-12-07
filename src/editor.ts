@@ -1,9 +1,18 @@
+import { t } from "./i18n";
 import type { CalcLine } from "./types";
+
+export interface ImagePreview {
+  line: number;
+  rel: string;
+  src: string;
+}
 
 export interface EditorOptions {
   onInput: (value: string) => void;
   onCursorLine: (line: number, text: string) => void;
   onCalcInsert: (line: number, result: string) => void;
+  onImageOpen: (src: string, rel: string) => void;
+  onImageDelete: (rel: string) => void;
 }
 
 /**
@@ -13,9 +22,12 @@ export interface EditorOptions {
 export class Editor {
   readonly textarea: HTMLTextAreaElement;
   private readonly gutter: HTMLElement;
+  private readonly images: HTMLElement;
   private readonly mirror: HTMLElement;
   private readonly stage: HTMLElement;
   private calcLines: CalcLine[] = [];
+  private imagePreviews: ImagePreview[] = [];
+  private animatedImages = new Set<string>();
   private options: EditorOptions;
   private resizeObserver: ResizeObserver;
 
@@ -39,7 +51,10 @@ export class Editor {
     this.gutter.className = "calc-gutter";
     this.gutter.setAttribute("aria-live", "polite");
 
-    this.stage.append(this.mirror, this.textarea, this.gutter);
+    this.images = document.createElement("div");
+    this.images.className = "image-preview-layer";
+
+    this.stage.append(this.mirror, this.textarea, this.gutter, this.images);
     root.append(this.stage);
 
     this.textarea.addEventListener("input", () => {
@@ -95,6 +110,11 @@ export class Editor {
     this.layoutCalc();
   }
 
+  setImagePreviews(previews: ImagePreview[]): void {
+    this.imagePreviews = previews;
+    this.layoutCalc();
+  }
+
   calcAtLine(line: number): CalcLine | undefined {
     return this.calcLines.find((entry) => entry.line === line);
   }
@@ -125,6 +145,44 @@ export class Editor {
     this.textarea.setSelectionRange(cursor, cursor);
     this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
     this.focus();
+  }
+
+  insertImageMarkdown(rel: string): void {
+    const markdown = `![screenshot](${rel})`;
+    const { selectionStart, selectionEnd, value } = this.textarea;
+    const before = value.slice(0, selectionStart);
+    const after = value.slice(selectionEnd);
+    const prefix = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
+    const suffix = after.startsWith("\n") ? "" : "\n";
+    const insertion = `${prefix}${markdown}${suffix}`;
+    this.textarea.value = `${before}${insertion}${after}`;
+    const cursor = selectionStart + insertion.length;
+    this.textarea.setSelectionRange(cursor, cursor);
+    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    this.focus();
+  }
+
+  removeImageReference(rel: string): boolean {
+    const token = `](${rel})`;
+    const value = this.textarea.value;
+    const marker = value.indexOf(token);
+    if (marker === -1) return false;
+    const start = value.lastIndexOf("![", marker);
+    let end = marker + token.length;
+    const lineStart = value.lastIndexOf("\n", start) + 1;
+    const lineEnd = value.indexOf("\n", end);
+    const line = value.slice(lineStart, lineEnd === -1 ? value.length : lineEnd);
+    const onlyImage = /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(line);
+    if (onlyImage && start !== -1) {
+      const from = lineStart;
+      const to = lineEnd === -1 ? value.length : lineEnd + 1;
+      this.textarea.value = value.slice(0, from) + value.slice(to);
+    } else {
+      if (start === -1) return false;
+      this.textarea.value = value.slice(0, start) + value.slice(end);
+    }
+    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
   }
 
   private lineEnd(line: number): number {
@@ -165,12 +223,15 @@ export class Editor {
   }
 
   private syncScroll(): void {
-    this.gutter.style.transform = `translateY(${-this.textarea.scrollTop}px)`;
+    const offset = `translateY(${-this.textarea.scrollTop}px)`;
+    this.gutter.style.transform = offset;
+    this.images.style.transform = offset;
   }
 
   private layoutCalc(): void {
     this.gutter.replaceChildren();
-    if (this.calcLines.length === 0) return;
+    this.images.replaceChildren();
+    if (this.calcLines.length === 0 && this.imagePreviews.length === 0) return;
 
     const style = getComputedStyle(this.textarea);
     const padTop = parseFloat(style.paddingTop);
@@ -217,6 +278,42 @@ export class Editor {
         this.options.onCalcInsert(entry.line, entry.result);
       });
       this.gutter.append(button);
+    }
+
+    for (const preview of this.imagePreviews) {
+      if (preview.line < 0 || preview.line >= tops.length) continue;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "image-preview";
+      const key = `${preview.line}:${preview.rel}`;
+      if (!this.animatedImages.has(key)) {
+        this.animatedImages.add(key);
+        card.classList.add("image-new");
+      }
+      card.style.top = `${tops[preview.line]}px`;
+      card.title = t("imagePreview");
+      const img = document.createElement("img");
+      img.src = preview.src;
+      img.alt = "";
+      img.loading = "lazy";
+      const remove = document.createElement("span");
+      remove.className = "image-preview-remove";
+      remove.setAttribute("role", "button");
+      remove.setAttribute("aria-label", t("deleteImage"));
+      remove.title = t("deleteImage");
+      remove.textContent = "×";
+      remove.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.options.onImageDelete(preview.rel);
+      });
+      card.append(img, remove);
+      card.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        this.options.onImageOpen(preview.src, preview.rel);
+      });
+      this.images.append(card);
     }
   }
 }

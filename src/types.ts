@@ -1,6 +1,7 @@
 export interface NoteMeta {
   name: string;
   title: string;
+  description: string;
   modified_ms: number;
   size: number;
   temp: boolean;
@@ -12,6 +13,8 @@ export interface NoteMeta {
 export type ActionKey = "toggle" | "record" | "ghost" | "clip" | "ocr";
 
 export type TrayMode = "always" | "recording" | "hidden";
+
+export type CloseButtonMode = "hide" | "delete";
 
 export interface HotkeyView {
   action: ActionKey;
@@ -32,6 +35,8 @@ export interface ConfigView {
   active_tab: string | null;
   onboarding_completed: boolean;
   language: Language;
+  close_button_mode: CloseButtonMode;
+  auto_delete_days: 0 | 7 | 14 | 30;
 }
 
 export interface PermissionStatus {
@@ -49,6 +54,7 @@ export interface Bootstrap {
   config: ConfigView;
   temp_remaining_secs: number | null;
   saved_ms: number;
+  notes_root: string;
 }
 
 export interface SaveResult {

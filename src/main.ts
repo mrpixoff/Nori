@@ -1,4 +1,6 @@
 import "./styles.css";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   api,
   onFocusEditor,
@@ -17,7 +19,8 @@ import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
 import { openSettings } from "./settings";
 import type { Bootstrap, NoteMeta, RecordingPayload } from "./types";
-import { showToast } from "./overlay";
+import { showConfirm, showImage, showToast } from "./overlay";
+import { showContextMenu } from "./context-menu";
 import {
   detectLanguage,
   noteCountLabel,
@@ -101,6 +104,9 @@ let saveQueued = false;
 let calcTimer: number | undefined;
 let calcToken = 0;
 let lastSaveTone: "saved" | "saving" | "error" | "idle" = "idle";
+let notesRoot = "";
+let renderedTabs = new Set<string>();
+let imageSignature = "";
 
 const editor = new Editor(editorRoot, {
   onInput: () => {
@@ -108,15 +114,21 @@ const editor = new Editor(editorRoot, {
     scheduleCalc();
     updateFooter();
     renderTabs();
+    refreshImagePreviews();
     window.dispatchEvent(new CustomEvent("nori:input"));
   },
   onCursorLine: (line) => {
     footerRight.textContent = `Ln ${line + 1}`;
+    refreshImagePreviews();
   },
   onCalcInsert: (line, result) => {
     const calc = editor.calcAtLine(line);
     if (!calc) return;
     editor.insertCalcResult(line, result);
+  },
+  onImageOpen: (src) => showImage(src),
+  onImageDelete: (rel) => {
+    void deleteImageReference(rel);
   },
 });
 
@@ -145,15 +157,24 @@ function renderAllNotes(): void {
     if (isOpen) item.classList.add("open");
     if (note.name === activeName) item.classList.add("active");
 
+    const body = document.createElement("span");
+    body.className = "all-notes-body";
     const title = document.createElement("span");
     title.className = "all-notes-title";
     title.textContent = note.title || note.name;
+    body.append(title);
+    if (note.description) {
+      const description = document.createElement("span");
+      description.className = "all-notes-description";
+      description.textContent = note.description;
+      body.append(description);
+    }
 
     const meta = document.createElement("span");
     meta.className = "all-notes-meta";
     meta.textContent = isOpen ? t("open") : note.name;
 
-    item.append(title, meta);
+    item.append(body, meta);
     item.title = note.name;
     item.addEventListener("click", () => {
       hideAllNotes();
@@ -162,6 +183,11 @@ function renderAllNotes(): void {
         return;
       }
       void selectTab(note.name).catch((error) => showToast(String(error), "danger"));
+    });
+    item.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      showNoteContextMenu(event.clientX, event.clientY, note.name);
     });
     allNotesList.append(item);
   }
@@ -217,6 +243,7 @@ function buildTab(name: string): HTMLDivElement {
   tab.setAttribute("role", "tab");
   tab.setAttribute("aria-selected", String(name === activeName));
   tab.title = `${name}\n${t("tabDoubleClickRename")}`;
+  if (!renderedTabs.has(name)) tab.classList.add("tab-new");
 
   const title = document.createElement("span");
   title.className = "tab-title";
@@ -236,7 +263,7 @@ function buildTab(name: string): HTMLDivElement {
   close.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    void closeTab(name);
+    void closeTab(name, true);
   });
 
   let clickTimer: number | undefined;
@@ -256,6 +283,11 @@ function buildTab(name: string): HTMLDivElement {
       clickTimer = undefined;
     }
     startTabRename(tab, name);
+  });
+  tab.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    showNoteContextMenu(event.clientX, event.clientY, name);
   });
 
   tab.append(title, dirty, close);
@@ -280,6 +312,7 @@ function renderTabs(): void {
     void createNoteFromUi();
   });
   tabStrip.append(add);
+  renderedTabs = new Set(openTabs);
 
   window.requestAnimationFrame(scrollActiveTabIntoView);
 }
@@ -296,9 +329,14 @@ async function selectTab(name: string): Promise<void> {
   }
 }
 
-async function closeTab(name: string): Promise<void> {
+async function closeTab(name: string, viaCloseButton = false): Promise<void> {
   const index = openTabs.indexOf(name);
   if (index === -1) return;
+
+  if (viaCloseButton && boot?.config.close_button_mode === "delete") {
+    await deleteNoteFlow(name, true);
+    return;
+  }
 
   if (name !== activeName) {
     openTabs.splice(index, 1);
@@ -328,6 +366,123 @@ async function closeTab(name: string): Promise<void> {
     await loadNote(next);
   } catch (error) {
     showToast(String(error), "danger");
+  }
+}
+
+function showNoteContextMenu(x: number, y: number, name: string): void {
+  showContextMenu(x, y, [
+    {
+      label: t("renameNote"),
+      action: () => renameNoteFromMenu(name),
+    },
+    {
+      label: t("hideTab"),
+      action: () => closeTab(name),
+    },
+    { label: "", separator: true, action: () => undefined },
+    {
+      label: t("deleteNote"),
+      danger: true,
+      action: () => deleteNoteFlow(name, true),
+    },
+  ]);
+}
+
+async function renameNoteFromMenu(name: string): Promise<void> {
+  hideAllNotes();
+  try {
+    if (name !== activeName) await selectTab(name);
+    await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+    const tab = Array.from(tabStrip.querySelectorAll<HTMLDivElement>(".tab")).find(
+      (item) => item.dataset.name === name,
+    );
+    if (tab) startTabRename(tab, name);
+  } catch (error) {
+    showToast(String(error), "danger");
+  }
+}
+
+async function deleteNoteFlow(name: string, confirm: boolean): Promise<void> {
+  if (confirm) {
+    const ok = await showConfirm(
+      t("deleteNoteConfirm", { name }),
+      t("deleteNote"),
+    );
+    if (!ok) return;
+  }
+  try {
+    const wasActive = name === activeName;
+    const result = await api.deleteNote(name, false);
+    notes = result.notes;
+    openTabs = openTabs.filter((tab) => tab !== name);
+    if (wasActive) {
+      if (!openTabs.includes(result.note)) openTabs.push(result.note);
+      applyNote(result.note, result.content, result.temp_remaining_secs);
+    }
+    persistTabs();
+    renderNotesCount();
+    renderTabs();
+    hideAllNotes();
+    showToast(t("noteMovedToTrash"), "success");
+  } catch (error) {
+    showToast(String(error), "danger", 3200);
+  }
+}
+
+function assetUrl(relative: string): string {
+  if (!notesRoot) return "";
+  return convertFileSrc(`${notesRoot}/${relative}`);
+}
+
+function refreshImagePreviews(): void {
+  if (!notesRoot || !activeName) {
+    editor.setImagePreviews([]);
+    return;
+  }
+  const previews = [];
+  const lines = editor.value.split("\n");
+  for (let index = 0; index < lines.length; index += 1) {
+    const pattern = /!\[[^\]]*\]\((Assets\/[^)\s]+)\)/g;
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(lines[index])) !== null) {
+      previews.push({
+        line: index,
+        rel: match[1],
+        src: assetUrl(match[1]),
+      });
+    }
+  }
+  const signature = `${activeName}|${previews.map((item) => `${item.line}:${item.rel}`).join("|")}`;
+  if (signature === imageSignature) return;
+  imageSignature = signature;
+  editor.setImagePreviews(previews);
+}
+
+function insertImage(relative: string): void {
+  editor.insertImageMarkdown(relative);
+  refreshImagePreviews();
+  showToast(t("imageInserted"), "success");
+}
+
+async function deleteImageReference(relative: string): Promise<void> {
+  if (!editor.removeImageReference(relative)) return;
+  refreshImagePreviews();
+  showToast(t("imageDeleted"), "success");
+}
+
+async function importDroppedImages(paths: string[]): Promise<void> {
+  for (const path of paths) {
+    const extension = path.split(".").pop()?.toLowerCase() ?? "";
+    if (!["png", "jpg", "jpeg", "webp", "gif"].includes(extension)) {
+      showToast(t("imageUnsupported"), "danger");
+      continue;
+    }
+    try {
+      const relative = await api.importImage(path);
+      insertImage(relative);
+    } catch (error) {
+      showToast(String(error), "danger", 3200);
+    }
   }
 }
 
@@ -493,7 +648,21 @@ async function saveNow(): Promise<void> {
   saving = true;
   try {
     const result = await api.saveNote(activeName, content);
-    if (activeName === result.name && editor.value === content) {
+    if (result.name !== activeName) {
+      // The first `# heading` renamed the file during autosave. Follow it so
+      // the active tab, notes dropdown and future saves all use the new name.
+      const oldName = activeName;
+      activeName = result.name;
+      const tabIndex = openTabs.indexOf(oldName);
+      if (tabIndex !== -1) openTabs[tabIndex] = result.name;
+      openTabs = Array.from(new Set(openTabs));
+      notes = notes.map((note) =>
+        note.name === oldName ? { ...note, name: result.name } : note,
+      );
+      persistTabs();
+      renderTabs();
+    }
+    if (editor.value === content) {
       markSaved(result.saved_ms);
       tempRemaining = result.expires_ms
         ? Math.max(0, Math.floor((result.expires_ms - Date.now()) / 1000))
@@ -563,6 +732,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
   scheduleCalc();
   updateFooter();
   renderTabs();
+  refreshImagePreviews();
 }
 
 async function refreshActiveIfClean(name: string): Promise<void> {
@@ -615,6 +785,7 @@ function updateCursorFooter(): void {
 async function initialize(): Promise<void> {
   try {
     boot = await api.bootstrap();
+    notesRoot = boot.notes_root;
     notes = boot.notes;
     const known = new Set(notes.map((note) => note.name));
     // Tabs live in config.json. On upgrade the stored list is empty, so open
@@ -693,6 +864,7 @@ async function initialize(): Promise<void> {
       console.error("[nori] cannot refresh notes after disk update", error);
     }
     renderTabs();
+    refreshImagePreviews();
   });
 
   await onTrayNewNote(() => {
@@ -702,6 +874,37 @@ async function initialize(): Promise<void> {
   await onOpenSettings(() => {
     openSettings();
   });
+
+  // Native drag & drop from Finder and image paste from NSPasteboard.
+  await getCurrentWebview().onDragDropEvent((event) => {
+    if (event.payload.type === "drop") {
+      void importDroppedImages(event.payload.paths);
+    }
+  });
+
+  editor.textarea.addEventListener("paste", (event) => {
+    const data = event.clipboardData;
+    if (!data) return;
+    const hasImage =
+      Array.from(data.items).some(
+        (item) => item.kind === "file" && item.type.startsWith("image/"),
+      ) || Array.from(data.types).includes("Files");
+    if (!hasImage) return;
+    event.preventDefault();
+    void (async () => {
+      try {
+        const relative = await api.saveClipboardImage();
+        if (relative) insertImage(relative);
+        else showToast(t("imageUnsupported"), "danger");
+      } catch (error) {
+        showToast(String(error), "danger", 3200);
+      }
+    })();
+  });
+
+  for (const type of ["dragover", "drop"] as const) {
+    window.addEventListener(type, (event) => event.preventDefault());
+  }
 
   if (boot && !boot.config.onboarding_completed) {
     openOnboarding();

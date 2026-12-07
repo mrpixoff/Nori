@@ -3,7 +3,8 @@ import { getLanguage, t } from "./i18n";
 import type { Lang } from "./i18n";
 import { openOnboarding } from "./onboarding";
 import { createOverlay, showToast } from "./overlay";
-import type { ActionKey, HotkeyView } from "./types";
+import type { ActionKey, CloseButtonMode, HotkeyView } from "./types";
+type AutoDeleteDays = 0 | 7 | 14 | 30;
 
 interface DraftHotkey {
   action: ActionKey;
@@ -82,6 +83,13 @@ export function openSettings(): void {
   let whisperModel: "small" | "large" =
     boot.config.whisper_model.includes("large-v3-turbo") ? "large" : "small";
   let language: Lang = boot.config.language ?? getLanguage();
+  let closeMode: CloseButtonMode = boot.config.close_button_mode ?? "hide";
+  let autoDeleteDays: AutoDeleteDays =
+    boot.config.auto_delete_days === 7 ||
+    boot.config.auto_delete_days === 14 ||
+    boot.config.auto_delete_days === 30
+      ? boot.config.auto_delete_days
+      : 0;
   let recording: ActionKey | null = null;
 
   const overlay = createOverlay(
@@ -123,6 +131,32 @@ export function openSettings(): void {
         <div class="segmented" id="language" role="group" aria-label="${t("language")}">
           <button type="button" data-language="en">EN</button>
           <button type="button" data-language="ru">RU</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="settings-section">
+      <div class="section-label">${t("tabsSection")} <span>${t("tabsSectionHint")}</span></div>
+      <div class="tray-row">
+        <div class="hotkey-label">
+          <span class="hotkey-action">${t("closeButtonMode")}</span>
+          <span class="hotkey-description">${t("closeButtonHint")}</span>
+        </div>
+        <div class="segmented" id="close-mode" role="group" aria-label="${t("closeButtonMode")}">
+          <button type="button" data-close-mode="hide">${t("closeButtonHide")}</button>
+          <button type="button" data-close-mode="delete">${t("closeButtonDelete")}</button>
+        </div>
+      </div>
+      <div class="tray-row">
+        <div class="hotkey-label">
+          <span class="hotkey-action">${t("autoDeleteSection")}</span>
+          <span class="hotkey-description">${t("autoDeleteHint")}</span>
+        </div>
+        <div class="segmented" id="auto-delete" role="group" aria-label="${t("autoDeleteSection")}">
+          <button type="button" data-days="0">${t("autoDeleteOff")}</button>
+          <button type="button" data-days="7">7</button>
+          <button type="button" data-days="14">14</button>
+          <button type="button" data-days="30">30</button>
         </div>
       </div>
     </section>
@@ -196,6 +230,8 @@ export function openSettings(): void {
     const trayModeEl = panel.querySelector<HTMLElement>("#tray-mode")!;
     const whisperModelEl = panel.querySelector<HTMLElement>("#whisper-model")!;
     const languageEl = panel.querySelector<HTMLElement>("#language")!;
+    const closeModeEl = panel.querySelector<HTMLElement>("#close-mode")!;
+    const autoDeleteEl = panel.querySelector<HTMLElement>("#auto-delete")!;
     const saveButton = panel.querySelector<HTMLButtonElement>("#save-settings")!;
 
     const showError = (message: string): void => {
@@ -253,7 +289,7 @@ export function openSettings(): void {
         window.__nori.applyLanguage(next);
         render();
         try {
-          const config = await api.updateSettings(null, null, null, null, next);
+          const config = await api.updateSettings({ language: next });
           window.__nori.setConfig(config);
         } catch (error) {
           showToast(String(error), "danger");
@@ -261,6 +297,39 @@ export function openSettings(): void {
       });
     }
     renderLanguage();
+
+    const renderCloseMode = (): void => {
+      for (const button of Array.from(closeModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
+        button.classList.toggle("active", button.dataset.closeMode === closeMode);
+        button.setAttribute("aria-pressed", String(button.dataset.closeMode === closeMode));
+      }
+    };
+
+    for (const button of Array.from(closeModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      button.addEventListener("click", () => {
+        closeMode = button.dataset.closeMode === "delete" ? "delete" : "hide";
+        renderCloseMode();
+      });
+    }
+    renderCloseMode();
+
+    const renderAutoDelete = (): void => {
+      for (const button of Array.from(autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"))) {
+        const active = Number(button.dataset.days) === autoDeleteDays;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+    };
+
+    for (const button of Array.from(autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      button.addEventListener("click", () => {
+        const days = Number(button.dataset.days);
+        autoDeleteDays =
+          days === 7 || days === 14 || days === 30 ? days : 0;
+        renderAutoDelete();
+      });
+    }
+    renderAutoDelete();
 
     const renderHotkeys = (): void => {
       hotkeyList.replaceChildren();
@@ -363,6 +432,10 @@ export function openSettings(): void {
       renderTrayMode();
       whisperModel = "large";
       renderWhisperModel();
+      closeMode = "hide";
+      renderCloseMode();
+      autoDeleteDays = 0;
+      renderAutoDelete();
       showError("");
       renderHotkeys();
     });
@@ -393,13 +466,15 @@ export function openSettings(): void {
       try {
         const modelFile =
           whisperModel === "small" ? "ggml-small.bin" : "ggml-large-v3-turbo-q5_0.bin";
-        const config = await api.updateSettings(
+        const config = await api.updateSettings({
           hotkeys,
-          opacity / 100,
-          trayMode,
-          modelFile,
+          ghost_opacity: opacity / 100,
+          tray_mode: trayMode,
+          whisper_model: modelFile,
           language,
-        );
+          close_button_mode: closeMode,
+          auto_delete_days: autoDeleteDays,
+        });
         window.__nori.setConfig(config);
         window.__nori.applyLanguage(config.language);
         showToast(t("settingsSaved"), "success");

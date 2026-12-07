@@ -13,7 +13,8 @@ pub const MAX_GHOST_OPACITY: f64 = 0.95;
 pub const DEFAULT_WHISPER_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 pub const SMALL_WHISPER_MODEL: &str = "ggml-small.bin";
 pub const LEGACY_WHISPER_MODEL: &str = "ggml-base.bin";
-pub const CONFIG_VERSION: u32 = 5;
+pub const CONFIG_VERSION: u32 = 6;
+pub const AUTO_DELETE_CHOICES: [u32; 4] = [0, 7, 14, 30];
 
 /// UI language. Detected from the macOS locale on first launch, then persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +94,21 @@ pub enum TrayMode {
 impl Default for TrayMode {
     fn default() -> Self {
         Self::Always
+    }
+}
+
+/// What the `×` button on a tab does. `Hide` keeps the markdown file on disk,
+/// `Delete` removes it after a confirmation dialog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseButtonMode {
+    Hide,
+    Delete,
+}
+
+impl Default for CloseButtonMode {
+    fn default() -> Self {
+        Self::Hide
     }
 }
 
@@ -224,6 +240,10 @@ pub struct NoriConfig {
     pub active_tab: Option<String>,
     pub onboarding_completed: bool,
     pub language: Language,
+    /// Behaviour of the tab `×` button.
+    pub close_button_mode: CloseButtonMode,
+    /// Purge notes untouched for this many days on launch. 0 disables it.
+    pub auto_delete_days: u32,
 }
 
 impl Default for NoriConfig {
@@ -240,6 +260,8 @@ impl Default for NoriConfig {
             active_tab: None,
             onboarding_completed: false,
             language: Language::default(),
+            close_button_mode: CloseButtonMode::default(),
+            auto_delete_days: 0,
         }
     }
 }
@@ -252,6 +274,9 @@ impl NoriConfig {
         self.ghost_opacity = self
             .ghost_opacity
             .clamp(MIN_GHOST_OPACITY, MAX_GHOST_OPACITY);
+        if !AUTO_DELETE_CHOICES.contains(&self.auto_delete_days) {
+            self.auto_delete_days = 0;
+        }
         if self.version < CONFIG_VERSION {
             // Base and Small used to be the implicit defaults. Upgrade those
             // exact values to Large v3 Turbo once; an explicit other model is
@@ -589,6 +614,52 @@ mod tests {
         assert_eq!(upgraded.version, CONFIG_VERSION);
         let raw = fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"language\""));
+    }
+
+    #[test]
+    fn tab_and_cleanup_options_round_trip_with_safe_defaults() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let mut config = NoriConfig::default();
+        assert_eq!(config.close_button_mode, CloseButtonMode::Hide);
+        assert_eq!(config.auto_delete_days, 0);
+
+        config.close_button_mode = CloseButtonMode::Delete;
+        config.auto_delete_days = 30;
+        config.save_to(&path).unwrap();
+        let loaded = NoriConfig::load_from(&path).unwrap();
+        assert_eq!(loaded.close_button_mode, CloseButtonMode::Delete);
+        assert_eq!(loaded.auto_delete_days, 30);
+
+        // Unknown cleanup windows fall back to Off instead of deleting notes.
+        let mut bogus = NoriConfig::default();
+        bogus.auto_delete_days = 3;
+        bogus.normalize();
+        assert_eq!(bogus.auto_delete_days, 0);
+    }
+
+    #[test]
+    fn v5_config_gets_the_new_options_without_losing_old_values() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let legacy = serde_json::json!({
+            "version": 5,
+            "hotkeys": Hotkeys::default(),
+            "ghost_opacity": 0.55,
+            "active_note": "Ideas.md",
+            "language": "ru",
+            "open_tabs": ["Ideas.md"]
+        });
+        fs::write(&path, legacy.to_string()).unwrap();
+        let config = NoriConfig::load_from(&path).unwrap();
+        assert_eq!(config.version, CONFIG_VERSION);
+        assert_eq!(config.close_button_mode, CloseButtonMode::Hide);
+        assert_eq!(config.auto_delete_days, 0);
+        assert_eq!(config.language, Language::Ru);
+        assert_eq!(config.active_note.as_deref(), Some("Ideas.md"));
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"close_button_mode\": \"hide\""));
+        assert!(raw.contains("\"auto_delete_days\": 0"));
     }
 
     #[test]

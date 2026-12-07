@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Bootstrap,
   CalcLine,
+  CloseButtonMode,
   ConfigView,
   GhostStatus,
   NoteMeta,
@@ -22,29 +23,24 @@ export const api = {
   createNote: (title: string) => invoke<NoteMeta>("create_note", { title }),
   renameNote: (name: string, title: string) =>
     invoke<RenameResult>("rename_note", { name, title }),
-  deleteNote: (name: string) => invoke<SwitchResult>("delete_note", { name }),
+  deleteNote: (name: string, permanent = false) =>
+    invoke<SwitchResult>("delete_note", { name, permanent }),
   switchNote: (name: string) => invoke<SwitchResult>("switch_note", { name }),
   listNotes: (query?: string) =>
     invoke<NoteMeta[]>("list_notes", { query: query ?? null }),
   setTemp: (name: string, temp: boolean) =>
     invoke<SaveResult>("set_temp", { name, temp }),
   settings: () => invoke<ConfigView>("settings_snapshot"),
-  updateSettings: (
-    hotkeys: Record<string, string> | null,
-    ghostOpacity: number | null,
-    trayMode: TrayMode | null = null,
-    whisperModel: string | null = null,
-    language: "en" | "ru" | null = null,
-  ) =>
-    invoke<ConfigView>("update_settings", {
-      update: {
-        hotkeys,
-        ghost_opacity: ghostOpacity,
-        tray_mode: trayMode,
-        whisper_model: whisperModel,
-        language,
-      },
-    }),
+  updateSettings: (update: {
+    hotkeys?: Record<string, string> | null;
+    ghost_opacity?: number | null;
+    tray_mode?: TrayMode | null;
+    whisper_model?: string | null;
+    language?: "en" | "ru" | null;
+    close_button_mode?: CloseButtonMode | null;
+    auto_delete_days?: 0 | 7 | 14 | 30 | null;
+  }) =>
+    invoke<ConfigView>("update_settings", { update }),
   hide: () => invoke<void>("hide_window"),
   saveTabs: (tabs: string[], active: string) =>
     invoke<ConfigView>("save_tabs", { tabs, active }),
@@ -66,6 +62,9 @@ export const api = {
   validateAccelerator: (input: string) =>
     invoke<{ accelerator: string; pretty: string }>("validate_accelerator", { input }),
   openNotesFolder: () => invoke<string>("open_notes_folder"),
+  saveClipboardImage: () => invoke<string | null>("save_clipboard_image"),
+  importImage: (path: string) => invoke<string>("import_image", { path }),
+  deleteAsset: (path: string) => invoke<void>("delete_asset", { path }),
 };
 
 export function onFocusEditor(handler: () => void): Promise<UnlistenFn> {
