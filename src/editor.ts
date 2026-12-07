@@ -15,19 +15,40 @@ export interface EditorOptions {
   onImageDelete: (rel: string) => void;
 }
 
+interface CaretPos {
+  line: number;
+  offset: number;
+}
+
+interface UndoEntry {
+  model: string;
+  caret: number;
+}
+
+const IMAGE_LINE = /^\s*!\[[^\]]*\]\((Assets\/[^)\s]+)\)\s*$/;
+const MAX_UNDO = 120;
+
 /**
- * Textarea editor with a mirrored measurement layer so per-line calculator
- * results stay aligned even when earlier lines wrap.
+ * Line-based contenteditable editor.
+ *
+ * Every model line is one block. A line that is only an image reference is
+ * rendered as a compact card while the caret is elsewhere, and as raw
+ * Markdown as soon as the caret enters that line.
  */
 export class Editor {
-  readonly textarea: HTMLTextAreaElement;
+  readonly textarea: HTMLDivElement;
   private readonly gutter: HTMLElement;
-  private readonly images: HTMLElement;
-  private readonly mirror: HTMLElement;
   private readonly stage: HTMLElement;
   private calcLines: CalcLine[] = [];
-  private imagePreviews: ImagePreview[] = [];
+  private imageMap = new Map<string, string>();
   private animatedImages = new Set<string>();
+  private revealedLine: number | null = null;
+  private model = "";
+  private undoStack: UndoEntry[] = [];
+  private redoStack: UndoEntry[] = [];
+  private rendering = false;
+  private composing = false;
+  private lastCaret: CaretPos = { line: 0, offset: 0 };
   private options: EditorOptions;
   private resizeObserver: ResizeObserver;
 
@@ -36,14 +57,13 @@ export class Editor {
     this.stage = document.createElement("div");
     this.stage.className = "editor-stage";
 
-    this.mirror = document.createElement("div");
-    this.mirror.className = "editor-mirror";
-    this.mirror.setAttribute("aria-hidden", "true");
-
-    this.textarea = document.createElement("textarea");
+    this.textarea = document.createElement("div");
     this.textarea.className = "editor";
+    this.textarea.contentEditable = "true";
     this.textarea.spellcheck = true;
-    this.textarea.autocapitalize = "sentences";
+    this.textarea.setAttribute("role", "textbox");
+    this.textarea.setAttribute("aria-multiline", "true");
+    this.textarea.setAttribute("autocapitalize", "sentences");
     this.textarea.setAttribute("autocomplete", "off");
     this.textarea.setAttribute("aria-label", "Nori note");
 
@@ -51,35 +71,47 @@ export class Editor {
     this.gutter.className = "calc-gutter";
     this.gutter.setAttribute("aria-live", "polite");
 
-    this.images = document.createElement("div");
-    this.images.className = "image-preview-layer";
-
-    this.stage.append(this.mirror, this.textarea, this.gutter, this.images);
+    this.stage.append(this.textarea, this.gutter);
     root.append(this.stage);
 
-    this.textarea.addEventListener("input", () => {
-      this.options.onInput(this.textarea.value);
-      this.updateCursorLine();
-    });
-    this.textarea.addEventListener("click", () => this.updateCursorLine());
-    this.textarea.addEventListener("keyup", () => this.updateCursorLine());
+    this.textarea.addEventListener("input", () => this.handleInput());
     this.textarea.addEventListener("scroll", () => this.syncScroll());
     this.textarea.addEventListener("keydown", (event) => this.handleKeydown(event));
+    this.textarea.addEventListener("keyup", () => this.syncActiveLine(true));
+    this.textarea.addEventListener("paste", (event) => this.handlePaste(event));
+    this.textarea.addEventListener("blur", () => this.collapseImage());
+    this.textarea.addEventListener("compositionstart", () => {
+      this.composing = true;
+    });
+    this.textarea.addEventListener("compositionend", () => {
+      this.composing = false;
+      this.handleInput();
+    });
+    document.addEventListener("selectionchange", () => {
+      if (this.rendering) return;
+      if (!this.hasFocus()) return;
+      this.syncActiveLine(true);
+    });
+
     this.resizeObserver = new ResizeObserver(() => {
       this.syncScroll();
       this.layoutCalc();
     });
     this.resizeObserver.observe(this.stage);
+
+    this.render(null, null);
   }
 
   get value(): string {
-    return this.textarea.value;
+    return this.model;
   }
 
   setValue(value: string): void {
-    this.textarea.value = value;
-    this.syncScroll();
-    this.layoutCalc();
+    this.model = value;
+    this.revealedLine = null;
+    this.undoStack = [];
+    this.redoStack = [];
+    this.render(null, null);
   }
 
   focus(): void {
@@ -87,22 +119,24 @@ export class Editor {
   }
 
   selectAll(): void {
-    this.textarea.select();
+    this.focus();
+    const selection = window.getSelection();
+    if (selection) selection.selectAllChildren(this.textarea);
   }
 
   selectedText(): string {
-    const { selectionStart, selectionEnd, value } = this.textarea;
-    if (selectionStart === selectionEnd) return "";
-    return value.slice(selectionStart, selectionEnd);
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return "";
+    const range = selection.getRangeAt(0);
+    if (!this.textarea.contains(range.commonAncestorContainer)) return "";
+    return range.toString();
   }
 
   currentLine(): { index: number; text: string } {
-    const { selectionStart, value } = this.textarea;
-    const before = value.slice(0, selectionStart);
-    const index = (before.match(/\n/g) ?? []).length;
-    const start = before.lastIndexOf("\n") + 1;
-    const end = value.indexOf("\n", selectionStart);
-    return { index, text: value.slice(start, end === -1 ? value.length : end) };
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.model.split("\n");
+    const index = Math.min(Math.max(0, info.line), Math.max(0, lines.length - 1));
+    return { index, text: lines[index] ?? "" };
   }
 
   setCalcLines(lines: CalcLine[]): void {
@@ -111,8 +145,11 @@ export class Editor {
   }
 
   setImagePreviews(previews: ImagePreview[]): void {
-    this.imagePreviews = previews;
-    this.layoutCalc();
+    this.imageMap = new Map(previews.map((preview) => [preview.rel, preview.src]));
+    // Refresh card markup only when the editor is not mid-typing on the same
+    // image line. Re-rendering is cheap and keeps cards in sync with deletion.
+    const info = this.getSelectionInfo();
+    this.render(info ? { abs: this.caretToOffset(info) } : null, this.revealedLine);
   }
 
   calcAtLine(line: number): CalcLine | undefined {
@@ -120,144 +157,321 @@ export class Editor {
   }
 
   insertCalcResult(line: number, result: string): void {
-    const value = this.textarea.value;
-    let start = 0;
-    for (let current = 0; current < line; current += 1) {
-      const next = value.indexOf("\n", start);
-      if (next === -1) break;
-      start = next + 1;
-    }
-    const newline = value.indexOf("\n", start);
-    const end = newline === -1 ? value.length : newline;
-    this.textarea.setSelectionRange(end, end);
-    this.insertAtCursor(result);
+    const lines = this.model.split("\n");
+    if (line < 0 || line >= lines.length) return;
+    const offset = this.lineStartFrom(lines, line) + (lines[line]?.length ?? 0);
+    this.insertTextAt(offset, ` = ${result}`);
   }
 
   insertAtCursor(text: string): void {
-    const { selectionStart, selectionEnd, value } = this.textarea;
-    const lineInfo = this.currentLine();
-    const insertion =
-      selectionStart === selectionEnd && selectionStart === this.lineEnd(lineInfo.index)
-        ? ` = ${text}`
-        : text;
-    this.textarea.value = value.slice(0, selectionStart) + insertion + value.slice(selectionEnd);
-    const cursor = selectionStart + insertion.length;
-    this.textarea.setSelectionRange(cursor, cursor);
-    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    this.focus();
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.model.split("\n");
+    const atLineEnd = info.offset >= (lines[info.line]?.length ?? 0);
+    const offset = this.caretToOffset(info);
+    this.insertTextAt(offset, atLineEnd ? ` = ${text}` : text);
   }
 
   insertImageMarkdown(rel: string): void {
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const offset = this.caretToOffset(info);
     const markdown = `![screenshot](${rel})`;
-    const { selectionStart, selectionEnd, value } = this.textarea;
-    const before = value.slice(0, selectionStart);
-    const after = value.slice(selectionEnd);
+    const before = this.model.slice(0, offset);
+    const after = this.model.slice(offset);
     const prefix = before.length > 0 && !before.endsWith("\n") ? "\n" : "";
     const suffix = after.startsWith("\n") ? "" : "\n";
     const insertion = `${prefix}${markdown}${suffix}`;
-    this.textarea.value = `${before}${insertion}${after}`;
-    const cursor = selectionStart + insertion.length;
-    this.textarea.setSelectionRange(cursor, cursor);
-    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
-    this.focus();
+    const next = `${before}${insertion}${after}`;
+    const caret = offset + prefix.length + markdown.length;
+    this.applyModel(next, caret);
+    this.ensureCaretVisible();
   }
 
   removeImageReference(rel: string): boolean {
     const token = `](${rel})`;
-    const value = this.textarea.value;
-    const marker = value.indexOf(token);
-    if (marker === -1) return false;
-    const start = value.lastIndexOf("![", marker);
-    let end = marker + token.length;
-    const lineStart = value.lastIndexOf("\n", start) + 1;
-    const lineEnd = value.indexOf("\n", end);
-    const line = value.slice(lineStart, lineEnd === -1 ? value.length : lineEnd);
-    const onlyImage = /^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(line);
-    if (onlyImage && start !== -1) {
-      const from = lineStart;
-      const to = lineEnd === -1 ? value.length : lineEnd + 1;
-      this.textarea.value = value.slice(0, from) + value.slice(to);
+    const lines = this.model.split("\n");
+    const index = lines.findIndex((line) => line.includes(token));
+    if (index === -1) return false;
+    const line = lines[index];
+    let next: string;
+    if (IMAGE_LINE.test(line)) {
+      lines.splice(index, 1);
+      next = lines.join("\n");
     } else {
+      const marker = line.indexOf(token);
+      const start = line.lastIndexOf("![", marker);
       if (start === -1) return false;
-      this.textarea.value = value.slice(0, start) + value.slice(end);
+      const end = marker + token.length;
+      lines[index] = line.slice(0, start) + line.slice(end);
+      next = lines.join("\n");
     }
-    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    if (this.revealedLine === index) this.revealedLine = null;
+    else if (this.revealedLine !== null && this.revealedLine > index) this.revealedLine -= 1;
+    const caret = this.lineStartFrom(lines, Math.min(index, lines.length - 1));
+    this.applyModel(next, caret);
     return true;
   }
 
-  private lineEnd(line: number): number {
-    const value = this.textarea.value;
-    let index = 0;
-    for (let current = 0; current <= line; current += 1) {
-      const next = value.indexOf("\n", index);
-      if (next === -1) return value.length;
-      index = next + 1;
+  // ── Editing ────────────────────────────────────────────────────────────
+
+  private handleInput(): void {
+    if (this.composing) {
+      this.options.onInput(this.serialize());
+      return;
     }
-    return index - 1;
+    const next = this.serialize();
+    if (next === this.model) {
+      this.syncActiveLine(false);
+      return;
+    }
+    this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+    const previousLines = this.model.split("\n").length;
+    this.model = next;
+    const info = this.getSelectionInfo();
+    if (info) this.lastCaret = info;
+    const lines = this.model.split("\n");
+    if (info) {
+      const line = lines[info.line] ?? "";
+      this.revealedLine = IMAGE_LINE.test(line) ? info.line : null;
+    }
+    // Enter and image references are handled explicitly; a line-count change
+    // here means a native merge (Backspace/Delete) — normalise the blocks.
+    if (lines.length !== previousLines && info) {
+      this.render({ abs: this.caretToOffset(info) }, this.revealedLine);
+    } else {
+      this.layoutCalc();
+    }
+    this.options.onInput(this.model);
+    this.updateCursorLine();
   }
 
   private handleKeydown(event: KeyboardEvent): void {
-    if (event.code === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (event.isComposing) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === "z") {
+      event.preventDefault();
+      if (event.shiftKey) this.redo();
+      else this.undo();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      this.splitLine();
+      return;
+    }
+    if (event.code === "Tab" && !mod && !event.altKey) {
       const { index } = this.currentLine();
       const calc = this.calcAtLine(index);
       event.preventDefault();
-      if (calc) {
-        this.options.onCalcInsert(index, calc.result);
-      } else {
-        this.insertPlain("  ");
-      }
+      if (calc) this.options.onCalcInsert(index, calc.result);
+      else this.insertTextAt(this.caretToOffset(this.getSelectionInfo() ?? this.lastCaret), "  ");
     }
   }
 
-  private insertPlain(text: string): void {
-    const { selectionStart, selectionEnd, value } = this.textarea;
-    this.textarea.value = value.slice(0, selectionStart) + text + value.slice(selectionEnd);
-    const cursor = selectionStart + text.length;
-    this.textarea.setSelectionRange(cursor, cursor);
-    this.textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  private handlePaste(event: ClipboardEvent): void {
+    const data = event.clipboardData;
+    if (!data) return;
+    const hasImage = Array.from(data.items).some(
+      (item) => item.kind === "file" && item.type.startsWith("image/"),
+    );
+    if (hasImage) return; // main.ts saves the clipboard image instead
+    const text = data.getData("text/plain");
+    if (!text) return;
+    event.preventDefault();
+    const info = this.getSelectionInfo();
+    const start = info ? this.caretToOffset(info) : this.caretToOffset(this.lastCaret);
+    const selection = window.getSelection();
+    let end = start;
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+      const range = selection.getRangeAt(0);
+      const endInfo = this.infoFromPoint(range.endContainer, range.endOffset);
+      if (endInfo) end = this.caretToOffset(endInfo);
+    }
+    const next = this.model.slice(0, start) + text + this.model.slice(end);
+    this.applyModel(next, start + text.length);
   }
 
-  private updateCursorLine(): void {
-    const line = this.currentLine();
-    this.options.onCursorLine(line.index, line.text);
+  private splitLine(): void {
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.model.split("\n");
+    const line = lines[info.line] ?? "";
+    const left = line.slice(0, info.offset);
+    const right = line.slice(info.offset);
+    lines.splice(info.line, 1, left, right);
+    const caret = this.lineStartFrom(lines, info.line + 1);
+    this.revealedLine = null;
+    this.applyModel(lines.join("\n"), caret);
+    this.ensureCaretVisible();
   }
 
-  private syncScroll(): void {
-    const offset = `translateY(${-this.textarea.scrollTop}px)`;
-    this.gutter.style.transform = offset;
-    this.images.style.transform = offset;
+  private insertTextAt(offset: number, text: string): void {
+    const next = this.model.slice(0, offset) + text + this.model.slice(offset);
+    this.applyModel(next, offset + text.length);
+    this.ensureCaretVisible();
+  }
+
+  /** Replace the model, re-render and put the caret at an absolute offset. */
+  private applyModel(next: string, caret: number): void {
+    if (next === this.model) return;
+    this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+    this.model = next;
+    const info = this.infoFromOffset(caret);
+    const line = this.model.split("\n")[info.line] ?? "";
+    this.revealedLine = IMAGE_LINE.test(line) ? info.line : null;
+    this.render({ abs: caret }, this.revealedLine);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+  }
+
+  private undo(): void {
+    const entry = this.undoStack.pop();
+    if (!entry) return;
+    this.redoStack.push({ model: this.model, caret: this.caretToOffset(this.getSelectionInfo()) });
+    this.model = entry.model;
+    this.revealedLine = null;
+    this.render({ abs: entry.caret }, null);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+  }
+
+  private redo(): void {
+    const entry = this.redoStack.pop();
+    if (!entry) return;
+    this.undoStack.push({ model: this.model, caret: this.caretToOffset(this.getSelectionInfo()) });
+    this.model = entry.model;
+    this.revealedLine = null;
+    this.render({ abs: entry.caret }, null);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+  }
+
+  private pushUndo(model: string, caret: number): void {
+    this.undoStack.push({ model, caret });
+    if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+    this.redoStack = [];
+  }
+
+  // ── Rendering ──────────────────────────────────────────────────────────
+
+  private render(preserve: { abs: number } | null, reveal: number | null): void {
+    this.rendering = true;
+    const scrollTop = this.textarea.scrollTop;
+    this.revealedLine = reveal;
+    const lines = this.model.split("\n");
+    const fragment = document.createDocumentFragment();
+
+    lines.forEach((text, index) => {
+      const line = document.createElement("div");
+      line.className = "editor-line";
+      const match = text.match(IMAGE_LINE);
+      const src = match ? this.imageMap.get(match[1]) : undefined;
+      if (match && src && index !== reveal) {
+        line.classList.add("editor-line-image");
+        line.dataset.markdown = text;
+        line.dataset.line = String(index);
+        line.append(this.buildImageCard(index, text, match[1], src));
+        line.append(document.createTextNode("\u200b"));
+      } else {
+        line.textContent = text;
+        if (text.length === 0) line.append(document.createElement("br"));
+      }
+      fragment.append(line);
+    });
+
+    this.textarea.replaceChildren(fragment);
+    this.textarea.scrollTop = scrollTop;
+    this.layoutCalc();
+    if (preserve) this.setCaretByOffset(preserve.abs);
+    this.rendering = false;
+  }
+
+  private buildImageCard(line: number, markdown: string, rel: string, src: string): HTMLElement {
+    const card = document.createElement("figure");
+    card.className = "editor-image-card";
+    card.contentEditable = "false";
+    card.dataset.rel = rel;
+    card.title = markdown;
+
+    const image = document.createElement("img");
+    image.src = src;
+    image.alt = "";
+    image.loading = "lazy";
+    image.draggable = false;
+    image.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    image.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.options.onImageOpen(src, rel);
+    });
+
+    const actions = document.createElement("div");
+    actions.className = "editor-image-actions";
+
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.className = "editor-image-action";
+    edit.setAttribute("aria-label", t("editImageMarkup"));
+    edit.title = t("editImageMarkup");
+    edit.textContent = "✎";
+    edit.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    edit.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.revealImageLine(line);
+    });
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "editor-image-action danger";
+    remove.setAttribute("aria-label", t("deleteImage"));
+    remove.title = t("deleteImage");
+    remove.textContent = "×";
+    remove.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    remove.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this.options.onImageDelete(rel);
+    });
+
+    actions.append(edit, remove);
+    card.append(image, actions);
+
+    if (!this.animatedImages.has(rel)) {
+      this.animatedImages.add(rel);
+      card.classList.add("image-new");
+    }
+    return card;
+  }
+
+  private revealImageLine(line: number): void {
+    const lines = this.model.split("\n");
+    this.revealedLine = line;
+    const caret = this.lineStartFrom(lines, line) + (lines[line]?.length ?? 0);
+    this.render({ abs: caret }, line);
+    this.focus();
+    this.ensureCaretVisible();
+    this.updateCursorLine();
+  }
+
+  private collapseImage(): void {
+    if (this.revealedLine === null) return;
+    this.revealedLine = null;
+    this.render(null, null);
   }
 
   private layoutCalc(): void {
     this.gutter.replaceChildren();
-    this.images.replaceChildren();
-    if (this.calcLines.length === 0 && this.imagePreviews.length === 0) return;
-
-    const style = getComputedStyle(this.textarea);
-    const padTop = parseFloat(style.paddingTop);
-    const padLeft = parseFloat(style.paddingLeft);
-    const padRight = parseFloat(style.paddingRight);
-    const width = Math.max(40, this.textarea.clientWidth - padLeft - padRight);
-    this.mirror.style.width = `${width}px`;
-    this.mirror.style.font = style.font;
-    this.mirror.style.letterSpacing = style.letterSpacing;
-    this.mirror.style.lineHeight = style.lineHeight;
-
-    const lines = this.textarea.value.split("\n");
-    this.mirror.replaceChildren(
-      ...lines.map((line) => {
-        const div = document.createElement("div");
-        div.textContent = line.length > 0 ? line : "\u200b";
-        return div;
-      }),
-    );
-
-    const tops: number[] = [];
-    let top = padTop;
-    for (const child of Array.from(this.mirror.children)) {
-      tops.push(top);
-      top += (child as HTMLElement).offsetHeight;
-    }
+    if (this.calcLines.length === 0) return;
+    const children = Array.from(this.textarea.children) as HTMLElement[];
+    const tops = children.map((child) => child.offsetTop);
 
     for (const entry of this.calcLines) {
       if (entry.line < 0 || entry.line >= tops.length) continue;
@@ -279,41 +493,169 @@ export class Editor {
       });
       this.gutter.append(button);
     }
+  }
 
-    for (const preview of this.imagePreviews) {
-      if (preview.line < 0 || preview.line >= tops.length) continue;
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = "image-preview";
-      const key = `${preview.line}:${preview.rel}`;
-      if (!this.animatedImages.has(key)) {
-        this.animatedImages.add(key);
-        card.classList.add("image-new");
-      }
-      card.style.top = `${tops[preview.line]}px`;
-      card.title = t("imagePreview");
-      const img = document.createElement("img");
-      img.src = preview.src;
-      img.alt = "";
-      img.loading = "lazy";
-      const remove = document.createElement("span");
-      remove.className = "image-preview-remove";
-      remove.setAttribute("role", "button");
-      remove.setAttribute("aria-label", t("deleteImage"));
-      remove.title = t("deleteImage");
-      remove.textContent = "×";
-      remove.addEventListener("mousedown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.options.onImageDelete(preview.rel);
-      });
-      card.append(img, remove);
-      card.addEventListener("mousedown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.options.onImageOpen(preview.src, preview.rel);
-      });
-      this.images.append(card);
+  private syncScroll(): void {
+    this.gutter.style.transform = `translateY(${-this.textarea.scrollTop}px)`;
+  }
+
+  // ── Selection helpers ──────────────────────────────────────────────────
+
+  private hasFocus(): boolean {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return false;
+    return this.textarea.contains(selection.getRangeAt(0).startContainer);
+  }
+
+  private getSelectionInfo(): CaretPos | null {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!this.textarea.contains(range.startContainer)) return null;
+    return this.infoFromPoint(range.startContainer, range.startOffset);
+  }
+
+  private infoFromPoint(node: Node, offset: number): CaretPos | null {
+    const lineEl = this.lineElementFor(node);
+    if (!lineEl) return null;
+    const line = Array.from(this.textarea.children).indexOf(lineEl);
+    if (line < 0) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(lineEl);
+    pre.setEnd(node, offset);
+    return { line, offset: pre.toString().length };
+  }
+
+  private infoFromOffset(offset: number): CaretPos {
+    const lines = this.model.split("\n");
+    let remaining = Math.max(0, offset);
+    for (let index = 0; index < lines.length; index += 1) {
+      const length = lines[index].length;
+      if (remaining <= length) return { line: index, offset: remaining };
+      remaining -= length + 1;
     }
+    return { line: Math.max(0, lines.length - 1), offset: lines.at(-1)?.length ?? 0 };
+  }
+
+  private caretToOffset(info: CaretPos | null): number {
+    if (!info) return 0;
+    const lines = this.model.split("\n");
+    let total = 0;
+    for (let index = 0; index < info.line && index < lines.length; index += 1) {
+      total += lines[index].length + 1;
+    }
+    return total + Math.min(info.offset, lines[info.line]?.length ?? 0);
+  }
+
+  private lineStartFrom(lines: string[], line: number): number {
+    let total = 0;
+    for (let index = 0; index < line && index < lines.length; index += 1) {
+      total += lines[index].length + 1;
+    }
+    return total;
+  }
+
+  private lineElementFor(node: Node): HTMLElement | null {
+    let element: HTMLElement | null =
+      node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+    while (element && element.parentElement !== this.textarea) {
+      element = element.parentElement;
+    }
+    return element && element.parentElement === this.textarea ? element : null;
+  }
+
+  private setCaretByOffset(offset: number): void {
+    const info = this.infoFromOffset(offset);
+    const line = this.textarea.children[info.line] as HTMLElement | undefined;
+    if (!line) return;
+    if (line.classList.contains("editor-line-image")) {
+      // Cards are not editable; leave the caret on the line boundary.
+      this.placeCaret(line, 0);
+      return;
+    }
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let remaining = info.offset;
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.textContent?.length ?? 0;
+      if (remaining <= length) {
+        this.placeCaret(node, remaining);
+        return;
+      }
+      remaining -= length;
+      node = walker.nextNode();
+    }
+    this.placeCaret(line, line.childNodes.length);
+  }
+
+  private placeCaret(node: Node, offset: number): void {
+    const selection = window.getSelection();
+    if (!selection) return;
+    const range = document.createRange();
+    const target = node.nodeType === Node.TEXT_NODE ? node : node;
+    const max = target.nodeType === Node.TEXT_NODE ? node.textContent?.length ?? 0 : node.childNodes.length;
+    range.setStart(target, Math.min(Math.max(0, offset), max));
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const info = this.infoFromPoint(range.startContainer, range.startOffset);
+    if (info) this.lastCaret = info;
+  }
+
+  private syncActiveLine(allowReveal: boolean): void {
+    const info = this.getSelectionInfo();
+    if (!info) return;
+    this.lastCaret = info;
+    const lines = this.model.split("\n");
+    const text = lines[info.line] ?? "";
+    const match = text.match(IMAGE_LINE);
+    const isImage = Boolean(match && this.imageMap.has(match[1]));
+
+    if (allowReveal && isImage && this.revealedLine !== info.line) {
+      // The caret reached a collapsed image line (click in its empty area or
+      // keyboard navigation): reveal the Markdown for editing.
+      this.revealImageLine(info.line);
+      return;
+    }
+    if (this.revealedLine !== null && this.revealedLine !== info.line) {
+      const caret = this.caretToOffset(info);
+      this.revealedLine = null;
+      this.render({ abs: caret }, null);
+      this.updateCursorLine();
+      return;
+    }
+    this.updateCursorLine();
+  }
+
+  private updateCursorLine(): void {
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.model.split("\n");
+    const index = Math.min(Math.max(0, info.line), Math.max(0, lines.length - 1));
+    this.options.onCursorLine(index, lines[index] ?? "");
+  }
+
+  private ensureCaretVisible(): void {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const rect = selection.getRangeAt(0).getBoundingClientRect();
+    const host = this.textarea.getBoundingClientRect();
+    if (rect.bottom > host.bottom - 12) {
+      this.textarea.scrollTop += rect.bottom - host.bottom + 28;
+    } else if (rect.top < host.top + 12) {
+      this.textarea.scrollTop -= host.top - rect.top + 28;
+    }
+  }
+
+  private serialize(): string {
+    const parts: string[] = [];
+    for (const child of Array.from(this.textarea.children)) {
+      const element = child as HTMLElement;
+      if (element.classList.contains("editor-line-image")) {
+        parts.push(element.dataset.markdown ?? "");
+      } else {
+        parts.push(element.textContent ?? "");
+      }
+    }
+    return parts.join("\n");
   }
 }

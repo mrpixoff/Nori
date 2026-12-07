@@ -53,6 +53,7 @@ const en = {
   imageDeleted: "Image removed",
   imagePreview: "Image preview",
   deleteImage: "Delete image",
+  editImageMarkup: "Edit Markdown",
   imageUnsupported: "Drop a PNG, JPG, WebP or GIF image",
 
   // Palette
@@ -233,6 +234,7 @@ const ru: Record<MessageKey, string> = {
   imageDeleted: "Картинка удалена",
   imagePreview: "Просмотр картинки",
   deleteImage: "Удалить картинку",
+  editImageMarkup: "Редактировать разметку",
   imageUnsupported: "Перетащите PNG, JPG, WebP или GIF",
 
   paletteSearch: "Поиск заметок или команда…",
