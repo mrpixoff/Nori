@@ -1,12 +1,12 @@
 import type { Editor } from "./editor";
 import { t } from "./i18n";
-import { showToast } from "./overlay";
 
 export interface V2Options {
   editor: Editor;
   createNote: () => void;
   openNote: () => void | Promise<void>;
   saveAs: () => void | Promise<void>;
+  insertSketch: () => void;
   getSaveLabel: () => string;
 }
 
@@ -45,7 +45,7 @@ const TOOLBAR_ACTIONS = [
   { action: "save-as", label: "toolbarSaveAs", key: "saveAs", shortcut: "⇧⌘S", icon: "saveAs" },
   { action: "search", label: "toolbarSearch", key: "search", shortcut: "⌘F", icon: "search" },
   { action: "focus", label: "toolbarFocusMode", key: "focus", shortcut: "⌥⌘F", icon: "focus" },
-  { action: "image", label: "toolbarInsertImage", key: "image", shortcut: "", icon: "image" },
+  { action: "image", label: "toolbarInsertImage", key: "image", shortcut: "⌥⌘D", icon: "image" },
 ] as const;
 
 const PIN_KEY = "nori.toolbar.pinned";
@@ -268,7 +268,7 @@ export class V2Chrome {
           this.toggleFocusMode();
           break;
         case "image":
-          showToast(t("insertImageStub"), "info", 2200);
+          this.options.insertSketch();
           break;
         case "pin":
           this.togglePin();

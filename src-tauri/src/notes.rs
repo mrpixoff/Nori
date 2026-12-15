@@ -676,6 +676,7 @@ fn parse_description(content: &str) -> String {
 fn make_preview(content: &str) -> String {
     let plain: String = content
         .lines()
+        .filter(|line| !line.trim_start().starts_with("<!-- nori-sketch:"))
         .map(|line| line.trim_start_matches('#').trim())
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
@@ -988,6 +989,42 @@ mod tests {
 
         store.delete_asset(&relative).unwrap();
         assert!(store.asset_path(&relative).is_err());
+    }
+
+    #[test]
+    fn sketch_blocks_round_trip_with_the_note() {
+        let (_dir, store) = store();
+        // {"v":1,"s":[{"c":"accent","w":4,"o":1,"p":[10,20,50,300,180,80]}]}
+        let block = "<!-- nori-sketch:v1:eyJ2IjoxLCJzIjpbeyJjIjoiYWNjZW50IiwidyI6NCwibyI6MSwicCI6WzEwLDIwLDUwLDMwMCwxODAsODBdfV19 -->";
+        let content = format!(
+            "# Sketch test\n\nIntro paragraph.\n{block}\n\nOutro paragraph.\n"
+        );
+
+        store.save("Sketch test.md", &content).unwrap();
+        // The embedded block is stored byte-exact, no sidecar needed.
+        assert_eq!(store.read("Sketch test.md").unwrap(), content);
+
+        let listed = store.list().unwrap();
+        let note = listed.iter().find(|n| n.name == "Sketch test.md").unwrap();
+        assert_eq!(note.title, "Sketch test");
+        assert!(note.preview.contains("Intro paragraph."));
+        assert!(note.preview.contains("Outro paragraph."));
+        assert!(!note.preview.contains("nori-sketch:"));
+
+        // Saving again after another edit keeps the sketch in place and intact,
+        // even when the heading renames the file.
+        let renamed = format!(
+            "# Renamed sketch\n\nIntro paragraph.\n{block}\n\nOutro paragraph.\n"
+        );
+        let result = store.save("Sketch test.md", &renamed).unwrap();
+        assert_eq!(result.name, "Renamed sketch.md");
+        let stored = store.read("Renamed sketch.md").unwrap();
+        assert_eq!(stored, renamed);
+        assert!(stored.contains(block));
+
+        // Importing (Open / Save As round-trip) also preserves the block exactly.
+        let imported = store.import_note("Imported sketch", &stored).unwrap();
+        assert_eq!(store.read(&imported).unwrap(), stored);
     }
 
     #[test]

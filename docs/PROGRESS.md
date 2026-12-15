@@ -187,6 +187,27 @@ Nori/
 - Verified: `npm run build`, `cargo check` (warning-free), `cargo test`
   (82 passing), live toolbar/search/layout check in the built `Nori.app`.
 
+### Stage 10 — Nori v2 UI, Stage 2: inline sketch canvas and v2 app build
+- **Insert sketch** — the toolbar button and `⌥⌘D` insert a glass sketch card
+  (~260px tall, `1000 / 420` aspect) at the caret and open it for drawing.
+  Cards follow the light/dark theme tokens.
+- **Drawing** — Pointer Events with coalesced moves and pen/trackpad pressure;
+  quadratic Bézier mid-point smoothing on `<canvas>`, with a compact palette
+  for four colors (adaptive ink, blue, red marker, green), three widths
+  (`2`, `4` and semi-transparent `8` highlighter), eraser, undo (`⌘Z` in the
+  canvas), clear and Done.
+- **View mode** — sketches collapse to a compact SVG card
+  (`vector-effect: non-scaling-stroke`); double-click or the edit button
+  reopens the canvas, and `×` deletes the block.
+- **Persistence** — each sketch is stored inline and self-contained in the
+  `.md` note as `<!-- nori-sketch:v1:<base64(JSON)> -->`, so autosave, restart,
+  Open and Save As (`⇧⌘S`) preserve drawings without sidecar files. Sketch
+  blocks are skipped by search and note previews.
+- Verified: `npm run build`, `cargo check` (warning-free), `cargo test`
+  (83 passing, including sketch-block round-trip), `npx tauri build`
+  (`Nori.app` 0.2.0 + DMG), installed to `/Applications/Nori.app` and
+  ad-hoc signed (`codesign --force --deep --sign -`).
+
 ## Next step
 
 Project complete. Rebuild with `npm run tauri build` after granting macOS

@@ -140,6 +140,11 @@ chrome = new V2Chrome({
   createNote: () => void createNoteFromUi(),
   openNote: () => openExternalFile(),
   saveAs: () => saveNoteAs(),
+  insertSketch: () => {
+    chrome?.closeSearch();
+    editor.focus();
+    editor.insertSketch();
+  },
   getSaveLabel: () => saveState.textContent ?? "",
 });
 
@@ -1004,6 +1009,13 @@ async function initialize(): Promise<void> {
     if (meta && event.altKey && event.code === "KeyF") {
       event.preventDefault();
       chrome?.toggleFocusMode();
+      return;
+    }
+    if (meta && event.altKey && event.code === "KeyD") {
+      event.preventDefault();
+      chrome?.closeSearch();
+      editor.focus();
+      editor.insertSketch();
       return;
     }
     if (event.altKey && !meta && !event.ctrlKey && event.code === "KeyT") {

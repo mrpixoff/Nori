@@ -1,5 +1,14 @@
 import { t } from "./i18n";
 import type { CalcLine } from "./types";
+import {
+  createSketchEditor,
+  decodeSketch,
+  emptySketch,
+  encodeSketch,
+  isSketchLine,
+  renderSketchView,
+  type SketchData,
+} from "./sketch";
 
 export interface ImagePreview {
   line: number;
@@ -43,6 +52,7 @@ export class Editor {
   private imageMap = new Map<string, string>();
   private animatedImages = new Set<string>();
   private revealedLine: number | null = null;
+  private editingSketchLine: number | null = null;
   private model = "";
   private undoStack: UndoEntry[] = [];
   private redoStack: UndoEntry[] = [];
@@ -114,6 +124,7 @@ export class Editor {
   setValue(value: string): void {
     this.model = value;
     this.revealedLine = null;
+    this.editingSketchLine = null;
     this.undoStack = [];
     this.redoStack = [];
     this.render(null, null);
@@ -237,6 +248,39 @@ export class Editor {
     const caret = offset + prefix.length + markdown.length;
     this.applyModel(next, caret);
     this.ensureCaretVisible();
+  }
+
+  insertSketch(): void {
+    if (this.editingSketchLine !== null) {
+      const card = this.textarea.querySelector<HTMLElement>(".sketch-card.editing");
+      card?.scrollIntoView({ block: "center", behavior: "smooth" });
+      card?.querySelector<HTMLCanvasElement>(".sketch-canvas")?.focus({ preventScroll: true });
+      return;
+    }
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.model.split("\n");
+    const safeLine = Math.min(Math.max(0, info.line), Math.max(0, lines.length - 1));
+    const marker = encodeSketch(emptySketch());
+    let target: number;
+    if ((lines[safeLine] ?? "").trim() === "") {
+      lines[safeLine] = marker;
+      target = safeLine;
+    } else {
+      lines.splice(safeLine + 1, 0, marker);
+      target = safeLine + 1;
+    }
+    const next = lines.join("\n");
+    this.pushUndo(this.model, this.caretToOffset(info));
+    this.model = next;
+    this.editingSketchLine = target;
+    this.revealedLine = null;
+    this.render(null, null);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+    requestAnimationFrame(() => {
+      const card = this.textarea.children[target]?.querySelector<HTMLElement>(".sketch-card");
+      card?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
   }
 
   removeImageReference(rel: string): boolean {
@@ -369,6 +413,7 @@ export class Editor {
     if (next === this.model) return;
     this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
     this.model = next;
+    this.editingSketchLine = null;
     const info = this.infoFromOffset(caret);
     const line = this.model.split("\n")[info.line] ?? "";
     this.revealedLine = IMAGE_LINE.test(line) ? info.line : null;
@@ -383,6 +428,7 @@ export class Editor {
     this.redoStack.push({ model: this.model, caret: this.caretToOffset(this.getSelectionInfo()) });
     this.model = entry.model;
     this.revealedLine = null;
+    this.editingSketchLine = null;
     this.render({ abs: entry.caret }, null);
     this.options.onInput(this.model);
     this.updateCursorLine();
@@ -394,6 +440,7 @@ export class Editor {
     this.undoStack.push({ model: this.model, caret: this.caretToOffset(this.getSelectionInfo()) });
     this.model = entry.model;
     this.revealedLine = null;
+    this.editingSketchLine = null;
     this.render({ abs: entry.caret }, null);
     this.options.onInput(this.model);
     this.updateCursorLine();
@@ -420,12 +467,36 @@ export class Editor {
       line.className = "editor-line";
       const match = text.match(IMAGE_LINE);
       const src = match ? this.imageMap.get(match[1]) : undefined;
+      const sketch = isSketchLine(text) ? decodeSketch(text) : null;
       if (match && src && index !== reveal) {
         line.classList.add("editor-line-image");
         line.dataset.markdown = text;
         line.dataset.line = String(index);
         line.append(this.buildImageCard(index, text, match[1], src));
         line.append(document.createTextNode("\u200b"));
+      } else if (sketch) {
+        line.classList.add("editor-line-sketch");
+        line.dataset.markdown = text;
+        line.dataset.line = String(index);
+        if (index === this.editingSketchLine) {
+          line.classList.add("is-editing");
+          line.append(
+            createSketchEditor(sketch, {
+              onChange: (data) => this.updateSketchLine(index, data),
+              onDone: (data) => this.finishSketch(index, data),
+              onDelete: () => this.deleteSketchLine(index),
+            }),
+          );
+        } else {
+          line.append(
+            renderSketchView(
+              sketch,
+              () => this.editSketchLine(index),
+              () => this.deleteSketchLine(index),
+            ),
+          );
+          line.append(document.createTextNode("\u200b"));
+        }
       } else if (this.searchQuery) {
         this.appendHighlighted(line, text, index);
         if (text.length === 0) line.append(document.createElement("br"));
@@ -449,6 +520,7 @@ export class Editor {
     const query = this.searchQuery.toLowerCase();
     if (!query) return;
     lines.forEach((text, line) => {
+      if (isSketchLine(text)) return;
       const match = text.match(IMAGE_LINE);
       const collapsed = Boolean(match && this.imageMap.has(match[1]) && line !== this.revealedLine);
       if (collapsed) return;
@@ -581,6 +653,62 @@ export class Editor {
     return card;
   }
 
+  private updateSketchLine(index: number, data: SketchData): void {
+    const lines = this.model.split("\n");
+    if (index < 0 || index >= lines.length || !isSketchLine(lines[index])) return;
+    lines[index] = encodeSketch(data);
+    this.model = lines.join("\n");
+    const current = this.textarea.children[index] as HTMLElement | undefined;
+    if (current) current.dataset.markdown = this.model.split("\n")[index];
+    this.options.onInput(this.model);
+  }
+
+  private editSketchLine(index: number): void {
+    this.editingSketchLine = index;
+    this.revealedLine = null;
+    this.render(null, null);
+    this.centerLineElement(index);
+  }
+
+  private finishSketch(index: number, data: SketchData): void {
+    const lines = this.model.split("\n");
+    if (index >= 0 && index < lines.length && isSketchLine(lines[index])) {
+      lines[index] = encodeSketch(data);
+      this.model = lines.join("\n");
+    }
+    this.editingSketchLine = null;
+    const nextLines = this.model.split("\n");
+    const caret =
+      index + 1 < nextLines.length
+        ? this.lineStartFrom(nextLines, index + 1)
+        : this.model.length;
+    this.render({ abs: caret }, null);
+    this.options.onInput(this.model);
+    this.focus();
+    this.updateCursorLine();
+  }
+
+  private deleteSketchLine(index: number): void {
+    const lines = this.model.split("\n");
+    if (index < 0 || index >= lines.length) return;
+    this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+    lines.splice(index, 1);
+    if (lines.length === 0) lines.push("");
+    this.model = lines.join("\n");
+    this.editingSketchLine = null;
+    const caret = this.lineStartFrom(lines, Math.min(index, lines.length - 1));
+    this.render({ abs: caret }, null);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+  }
+
+  private centerLineElement(index: number): void {
+    requestAnimationFrame(() => {
+      const line = this.textarea.children[index] as HTMLElement | undefined;
+      line?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+  }
+
   private revealImageLine(line: number): void {
     const lines = this.model.split("\n");
     this.revealedLine = line;
@@ -698,7 +826,7 @@ export class Editor {
     const info = this.infoFromOffset(offset);
     const line = this.textarea.children[info.line] as HTMLElement | undefined;
     if (!line) return;
-    if (line.classList.contains("editor-line-image")) {
+    if (line.classList.contains("editor-line-image") || line.classList.contains("editor-line-sketch")) {
       // Cards are not editable; leave the caret on the line boundary.
       this.placeCaret(line, 0);
       return;
@@ -784,7 +912,10 @@ export class Editor {
     const parts: string[] = [];
     for (const child of Array.from(this.textarea.children)) {
       const element = child as HTMLElement;
-      if (element.classList.contains("editor-line-image")) {
+      if (
+        element.classList.contains("editor-line-image") ||
+        element.classList.contains("editor-line-sketch")
+      ) {
         parts.push(element.dataset.markdown ?? "");
       } else {
         parts.push(element.textContent ?? "");
