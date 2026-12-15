@@ -298,6 +298,35 @@ impl NotesStore {
             .ok_or_else(|| "note was created but cannot be listed".to_string())
     }
 
+    /// Import an external Markdown file into the notes folder under a unique
+    /// name. Returns the stored file name.
+    pub fn import_note(&self, preferred_name: &str, content: &str) -> Result<String, String> {
+        self.ensure_root()?;
+        let base = Self::sanitize_title(preferred_name);
+        let mut candidate = format!("{base}.md");
+        let mut counter = 2;
+        while self.exists(&candidate) {
+            candidate = format!("{base}-{counter}.md");
+            counter += 1;
+            if counter > 9999 {
+                return Err("cannot allocate a note name".into());
+            }
+        }
+        crate::config::atomic_write(&self.root.join(&candidate), content.as_bytes())
+            .map_err(|e| format!("cannot write {candidate}: {e}"))?;
+        let now = Utc::now().timestamp_millis();
+        let mut db = self.load_meta();
+        db.notes.insert(
+            candidate.clone(),
+            NoteSidecar {
+                created_ms: now,
+                temp: false,
+            },
+        );
+        self.save_meta(&db)?;
+        Ok(candidate)
+    }
+
     /// Rename a note file, keeping its content and sidecar metadata. Returns the
     /// new file name (which may be unchanged when the title normalizes to the
     /// current one). Never overwrites an existing note.

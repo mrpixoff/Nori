@@ -136,6 +136,72 @@ pub fn toggle_ghost_impl(app: &AppHandle) -> Result<GhostStatus, String> {
     }
 }
 
+/// Native macOS open panel for choosing a Markdown file. Must run on the main
+/// thread.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+pub fn pick_open_file() -> Result<Option<String>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::NSString;
+
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| "open panel must run on the main thread".to_string())?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(false);
+    let markdown = NSString::from_str("md");
+    let types = NSArray::from_slice(&[&*markdown]);
+    panel.setAllowedFileTypes(Some(&types));
+    if panel.runModal() == NSModalResponseOK {
+        if let Some(url) = panel.URL() {
+            if let Some(path) = url.path() {
+                return Ok(Some(path.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pick_open_file() -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+/// Native macOS save panel for exporting the active note. Must run on the main
+/// thread.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+pub fn pick_save_file(default_name: &str) -> Result<Option<String>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+    use objc2_foundation::NSString;
+
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| "save panel must run on the main thread".to_string())?;
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setCanCreateDirectories(true);
+    panel.setNameFieldStringValue(&NSString::from_str(default_name));
+    let markdown = NSString::from_str("md");
+    let types = NSArray::from_slice(&[&*markdown]);
+    panel.setAllowedFileTypes(Some(&types));
+    panel.setAllowsOtherFileTypes(true);
+    if panel.runModal() == NSModalResponseOK {
+        if let Some(url) = panel.URL() {
+            if let Some(path) = url.path() {
+                return Ok(Some(path.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pick_save_file(_default_name: &str) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
 pub fn ghost_status_impl(app: &AppHandle) -> Result<GhostStatus, String> {
     let state = app.state::<AppState>();
     let active = *state

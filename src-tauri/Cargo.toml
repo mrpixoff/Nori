@@ -25,7 +25,7 @@ fend-core = "1.5"
 qrcode = { version = "0.15", features = ["svg"] }
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSURL", "NSData", "NSDictionary", "NSFileManager", "NSError"] }
-objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSResponder", "NSScreen", "NSPasteboard"] }
+objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSWorkspace", "NSRunningApplication", "NSResponder", "NSScreen", "NSPasteboard", "NSPanel", "NSSavePanel", "NSOpenPanel"] }
 block2 = "0.6"
 objc2-vision = { version = "0.3", features = ["VNRequestHandler", "VNRequest", "VNRecognizeTextRequest", "VNObservation"] }
 screencapturekit = { version = "12", features = ["macos_15_0"] }

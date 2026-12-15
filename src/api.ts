@@ -65,6 +65,9 @@ export const api = {
   saveClipboardImage: () => invoke<string | null>("save_clipboard_image"),
   importImage: (path: string) => invoke<string>("import_image", { path }),
   deleteAsset: (path: string) => invoke<void>("delete_asset", { path }),
+  openExternalNote: () => invoke<SwitchResult | null>("open_external_note"),
+  exportNoteAs: (name: string, content: string) =>
+    invoke<string | null>("export_note_as", { name, content }),
 };
 
 export function onFocusEditor(handler: () => void): Promise<UnlistenFn> {

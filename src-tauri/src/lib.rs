@@ -604,6 +604,64 @@ fn delete_asset(state: State<'_, AppState>, path: String) -> Result<(), String> 
     state.notes.delete_asset(&path)
 }
 
+/// Open a Markdown file picked with the native macOS panel, import it into
+/// the notes folder if needed, and switch to it.
+#[tauri::command(async)]
+fn open_external_note(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Option<SwitchResult>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(macos_native::pick_open_file());
+    })
+    .map_err(|e| e.to_string())?;
+    let picked = rx.recv().map_err(|e| e.to_string())??;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let content = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {path}: {e}"))?;
+    let preferred = std::path::Path::new(&path)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("Imported");
+    let name = state.notes.import_note(preferred, &content)?;
+    *state
+        .active_note
+        .lock()
+        .map_err(|_| "state poisoned".to_string())? = Some(name.clone());
+    persist_active_note(&state);
+    let _ = app.emit("nori://notes-changed", ());
+    Ok(Some(current_switch_result(&state)?))
+}
+
+/// Export the active note through the native macOS save panel.
+#[tauri::command(async)]
+fn export_note_as(
+    app: AppHandle,
+    name: String,
+    content: String,
+) -> Result<Option<String>, String> {
+    let default_name = if name.ends_with(".md") {
+        name
+    } else {
+        format!("{name}.md")
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(macos_native::pick_save_file(&default_name));
+    })
+    .map_err(|e| e.to_string())?;
+    let picked = rx.recv().map_err(|e| e.to_string())??;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    std::fs::write(&path, content.as_bytes())
+        .map_err(|e| format!("cannot write {path}: {e}"))?;
+    Ok(Some(path))
+}
+
 pub fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.center();
@@ -810,6 +868,8 @@ pub fn run() {
             toggle_window,
             quit_app,
             open_notes_folder,
+            open_external_note,
+            export_note_as,
             save_clipboard_image,
             import_image,
             delete_asset,

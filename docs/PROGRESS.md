@@ -166,6 +166,27 @@ Nori/
   auto-rename, context menu, Trash delete, settings persistence and signed
   `Nori.app` build.
 
+### Stage 9 — Nori v2 UI, Stage 1: writing chrome
+- **Centered writing sheet** — the editor content is `max-width: 680px`, centered
+  with comfortable padding, `line-height: 1.68`, and an `-apple-system / SF Pro
+  Text` stack. Light (`#FAF9F6` warm paper) and dark (`#131417` graphite) themes
+  follow `prefers-color-scheme`.
+- **Floating glass toolbar** — appears softly when the pointer reaches the top
+  of the window or on `⌥T`, with a pin button for keeping it open. Buttons:
+  New note (`⌘N`), Open note (`⌘O`, native macOS open panel), Save as (`⇧⌘S`,
+  native save panel), Search (`⌘F`), Focus mode (`⌥⌘F`), and an Insert image
+  stub reserved for Stage 2.
+- **Search capsule** — `⌘F` slides down a glass search field with live
+  highlight marks, a `1 / 5` counter, and `Enter` / `Shift+Enter` navigation.
+- **Focus mode** — dims all lines except the caret line (`opacity: 0.28`,
+  260 ms) and keeps the active line near the vertical center while typing.
+- **Status readout** — bottom-right `SF Mono` line at 45% opacity with
+  `words · chars · save state`, updated as you type.
+- Preserves the existing audio recording/transcription, Ghost Overlay, Smart
+  Clip, Instant OCR, autosave, calculator, tabs and image cards.
+- Verified: `npm run build`, `cargo check` (warning-free), `cargo test`
+  (82 passing), live toolbar/search/layout check in the built `Nori.app`.
+
 ## Next step
 
 Project complete. Rebuild with `npm run tauri build` after granting macOS

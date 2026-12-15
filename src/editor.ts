@@ -48,6 +48,11 @@ export class Editor {
   private redoStack: UndoEntry[] = [];
   private rendering = false;
   private composing = false;
+  private focusMode = false;
+  private searchQuery = "";
+  private searchActive = 0;
+  private searchMatches: Array<{ line: number; start: number; end: number }> = [];
+  private searchReturnOffset: number | null = null;
   private lastCaret: CaretPos = { line: 0, offset: 0 };
   private options: EditorOptions;
   private resizeObserver: ResizeObserver;
@@ -152,6 +157,54 @@ export class Editor {
     this.render(info ? { abs: this.caretToOffset(info) } : null, this.revealedLine);
   }
 
+  setFocusMode(enabled: boolean): void {
+    this.focusMode = enabled;
+    this.textarea.classList.toggle("focus-mode", enabled);
+    this.updateFocusClass();
+    if (enabled) this.centerActiveLine(true);
+  }
+
+  isFocusMode(): boolean {
+    return this.focusMode;
+  }
+
+  /** Highlight every case-insensitive match of `query` in the note. */
+  search(query: string): { count: number; active: number } {
+    if (query && !this.searchQuery) {
+      this.searchReturnOffset = this.caretToOffset(
+        this.getSelectionInfo() ?? this.lastCaret,
+      );
+    }
+    this.searchQuery = query;
+    this.searchActive = 0;
+    if (!query) {
+      this.searchMatches = [];
+      this.searchReturnOffset = null;
+    }
+    this.render(null, this.revealedLine);
+    return { count: this.searchMatches.length, active: this.searchActive };
+  }
+
+  searchMove(delta: number): { count: number; active: number } {
+    const count = this.searchMatches.length;
+    if (count === 0) return { count: 0, active: 0 };
+    this.searchActive = (this.searchActive + delta + count) % count;
+    this.render(null, this.revealedLine);
+    const active = this.textarea.querySelector<HTMLElement>(".search-hit.active");
+    active?.scrollIntoView({ block: "center", behavior: "smooth" });
+    return { count, active: this.searchActive };
+  }
+
+  searchClear(): void {
+    this.searchQuery = "";
+    this.searchMatches = [];
+    this.searchActive = 0;
+    const offset =
+      this.searchReturnOffset ?? this.caretToOffset(this.getSelectionInfo() ?? this.lastCaret);
+    this.searchReturnOffset = null;
+    this.render({ abs: offset }, null);
+  }
+
   calcAtLine(line: number): CalcLine | undefined {
     return this.calcLines.find((entry) => entry.line === line);
   }
@@ -240,6 +293,8 @@ export class Editor {
     } else {
       this.layoutCalc();
     }
+    this.updateFocusClass();
+    this.centerActiveLine(true);
     this.options.onInput(this.model);
     this.updateCursorLine();
   }
@@ -357,6 +412,7 @@ export class Editor {
     const scrollTop = this.textarea.scrollTop;
     this.revealedLine = reveal;
     const lines = this.model.split("\n");
+    this.collectSearchMatches(lines);
     const fragment = document.createDocumentFragment();
 
     lines.forEach((text, index) => {
@@ -370,6 +426,9 @@ export class Editor {
         line.dataset.line = String(index);
         line.append(this.buildImageCard(index, text, match[1], src));
         line.append(document.createTextNode("\u200b"));
+      } else if (this.searchQuery) {
+        this.appendHighlighted(line, text, index);
+        if (text.length === 0) line.append(document.createElement("br"));
       } else {
         line.textContent = text;
         if (text.length === 0) line.append(document.createElement("br"));
@@ -381,7 +440,78 @@ export class Editor {
     this.textarea.scrollTop = scrollTop;
     this.layoutCalc();
     if (preserve) this.setCaretByOffset(preserve.abs);
+    this.updateFocusClass();
     this.rendering = false;
+  }
+
+  private collectSearchMatches(lines: string[]): void {
+    this.searchMatches = [];
+    const query = this.searchQuery.toLowerCase();
+    if (!query) return;
+    lines.forEach((text, line) => {
+      const match = text.match(IMAGE_LINE);
+      const collapsed = Boolean(match && this.imageMap.has(match[1]) && line !== this.revealedLine);
+      if (collapsed) return;
+      const haystack = text.toLowerCase();
+      let from = 0;
+      while (from <= haystack.length - query.length) {
+        const at = haystack.indexOf(query, from);
+        if (at === -1) break;
+        this.searchMatches.push({ line, start: at, end: at + query.length });
+        from = at + query.length;
+      }
+    });
+    if (this.searchActive >= this.searchMatches.length) this.searchActive = 0;
+  }
+
+  private appendHighlighted(line: HTMLElement, text: string, index: number): void {
+    const matches = this.searchMatches.filter((entry) => entry.line === index);
+    if (matches.length === 0) {
+      line.appendChild(document.createTextNode(text));
+      return;
+    }
+    let cursor = 0;
+    for (const entry of matches) {
+      const globalIndex = this.searchMatches.indexOf(entry);
+      if (entry.start > cursor) {
+        line.appendChild(document.createTextNode(text.slice(cursor, entry.start)));
+      }
+      const mark = document.createElement("mark");
+      mark.className = `search-hit${globalIndex === this.searchActive ? " active" : ""}`;
+      mark.textContent = text.slice(entry.start, entry.end);
+      line.appendChild(mark);
+      cursor = entry.end;
+    }
+    if (cursor < text.length) line.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+
+  private updateFocusClass(): void {
+    if (!this.focusMode) return;
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const lines = this.textarea.children;
+    const limit = Math.max(0, lines.length - 1);
+    const activeIndex = Math.min(Math.max(0, info.line), limit);
+    Array.from(lines).forEach((element, index) => {
+      element.classList.toggle("is-active", index === activeIndex);
+    });
+  }
+
+  private centerActiveLine(smooth = true): void {
+    if (!this.focusMode) return;
+    const info = this.getSelectionInfo() ?? this.lastCaret;
+    const line = this.textarea.children[
+      Math.min(Math.max(0, info.line), Math.max(0, this.textarea.children.length - 1))
+    ] as HTMLElement | undefined;
+    if (!line) return;
+    const host = this.textarea.getBoundingClientRect();
+    if (host.height <= 0) return;
+    const rect = line.getBoundingClientRect();
+    const delta = rect.top + rect.height / 2 - (host.top + host.height * 0.46);
+    if (Math.abs(delta) < 36) return;
+    this.textarea.scrollTo({
+      top: this.textarea.scrollTop + delta,
+      behavior: smooth ? "smooth" : "auto",
+    });
   }
 
   private buildImageCard(line: number, markdown: string, rel: string, src: string): HTMLElement {
@@ -605,6 +735,7 @@ export class Editor {
   private syncActiveLine(allowReveal: boolean): void {
     const info = this.getSelectionInfo();
     if (!info) return;
+    const previousLine = this.lastCaret.line;
     this.lastCaret = info;
     const lines = this.model.split("\n");
     const text = lines[info.line] ?? "";
@@ -624,6 +755,8 @@ export class Editor {
       this.updateCursorLine();
       return;
     }
+    this.updateFocusClass();
+    if (info.line !== previousLine) this.centerActiveLine(true);
     this.updateCursorLine();
   }
 
@@ -631,6 +764,7 @@ export class Editor {
     const info = this.getSelectionInfo() ?? this.lastCaret;
     const lines = this.model.split("\n");
     const index = Math.min(Math.max(0, info.line), Math.max(0, lines.length - 1));
+    this.updateFocusClass();
     this.options.onCursorLine(index, lines[index] ?? "");
   }
 

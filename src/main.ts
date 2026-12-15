@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { Editor } from "./editor";
 import type { CalcLine } from "./types";
+import { V2Chrome } from "./v2";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
 import { openSettings } from "./settings";
@@ -107,6 +108,7 @@ let lastSaveTone: "saved" | "saving" | "error" | "idle" = "idle";
 let notesRoot = "";
 let renderedTabs = new Set<string>();
 let imageSignature = "";
+let chrome: V2Chrome | null = null;
 
 const editor = new Editor(editorRoot, {
   onInput: () => {
@@ -115,6 +117,7 @@ const editor = new Editor(editorRoot, {
     updateFooter();
     renderTabs();
     refreshImagePreviews();
+    chrome?.refreshStatus();
     window.dispatchEvent(new CustomEvent("nori:input"));
   },
   onCursorLine: (line) => {
@@ -131,6 +134,40 @@ const editor = new Editor(editorRoot, {
     void deleteImageReference(rel);
   },
 });
+
+chrome = new V2Chrome({
+  editor,
+  createNote: () => void createNoteFromUi(),
+  openNote: () => openExternalFile(),
+  saveAs: () => saveNoteAs(),
+  getSaveLabel: () => saveState.textContent ?? "",
+});
+
+async function saveNoteAs(): Promise<void> {
+  if (!activeName) return;
+  try {
+    await flushSave();
+    const path = await api.exportNoteAs(activeName, editor.value);
+    if (path) showToast(t("noteExported"), "success");
+  } catch (error) {
+    showToast(String(error), "danger", 3200);
+  }
+}
+
+async function openExternalFile(): Promise<void> {
+  try {
+    await flushSave();
+    const result = await api.openExternalNote();
+    if (!result) return;
+    notes = result.notes;
+    applyNote(result.note, result.content, result.temp_remaining_secs);
+    renderNotesCount();
+    editor.focus();
+    showToast(t("noteOpened"), "success");
+  } catch (error) {
+    showToast(String(error), "danger", 3200);
+  }
+}
 
 function formatCount(count: number, _noun: string): string {
   return noteCountLabel(count);
@@ -574,6 +611,7 @@ function setSaveState(label: string, tone: "saved" | "saving" | "error" | "idle"
   lastSaveTone = tone;
   saveState.className = `save-indicator ${tone}`;
   saveState.innerHTML = `<span class="save-dot"></span>${label}`;
+  chrome?.refreshStatus();
 }
 
 function setGhostBadge(active: boolean): void {
@@ -613,6 +651,7 @@ function applyLanguage(language: Lang): void {
   renderTabs();
   if (!allNotes.classList.contains("hidden")) renderAllNotes();
   updateFooter();
+  chrome?.refreshLabels();
 }
 
 
@@ -733,6 +772,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
   updateFooter();
   renderTabs();
   refreshImagePreviews();
+  chrome?.refreshStatus();
 }
 
 async function refreshActiveIfClean(name: string): Promise<void> {
@@ -927,6 +967,11 @@ async function initialize(): Promise<void> {
   document.addEventListener("keydown", (event) => {
     const meta = event.metaKey || event.ctrlKey;
     if (event.code === "Escape") {
+      if (chrome?.isSearchOpen()) {
+        chrome.closeSearch();
+        event.preventDefault();
+        return;
+      }
       if (!allNotes.classList.contains("hidden")) {
         hideAllNotes();
         event.preventDefault();
@@ -939,6 +984,31 @@ async function initialize(): Promise<void> {
         void flushSave().finally(() => api.hide());
       }
       event.preventDefault();
+      return;
+    }
+    if (meta && event.code === "KeyF" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      chrome?.openSearch();
+      return;
+    }
+    if (meta && event.code === "KeyO" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      void openExternalFile();
+      return;
+    }
+    if (meta && event.shiftKey && event.code === "KeyS") {
+      event.preventDefault();
+      void saveNoteAs();
+      return;
+    }
+    if (meta && event.altKey && event.code === "KeyF") {
+      event.preventDefault();
+      chrome?.toggleFocusMode();
+      return;
+    }
+    if (event.altKey && !meta && !event.ctrlKey && event.code === "KeyT") {
+      event.preventDefault();
+      chrome?.showToolbar();
       return;
     }
     if (meta && event.code === "KeyK") {
