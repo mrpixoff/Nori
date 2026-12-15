@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  Appearance,
   Bootstrap,
   CalcLine,
   CloseButtonMode,
@@ -39,6 +40,10 @@ export const api = {
     language?: "en" | "ru" | null;
     close_button_mode?: CloseButtonMode | null;
     auto_delete_days?: 0 | 7 | 14 | 30 | null;
+    theme?: Appearance["theme"] | null;
+    accent?: Appearance["accent"] | null;
+    font_family?: Appearance["font_family"] | null;
+    editor_font_size?: number | null;
   }) =>
     invoke<ConfigView>("update_settings", { update }),
   hide: () => invoke<void>("hide_window"),

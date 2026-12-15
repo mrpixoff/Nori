@@ -1,10 +1,22 @@
 import { api } from "./api";
+import { applyAppearance } from "./appearance";
 import { getLanguage, t } from "./i18n";
+import type { MessageKey } from "./i18n";
 import type { Lang } from "./i18n";
 import { openOnboarding } from "./onboarding";
 import { createOverlay, showToast } from "./overlay";
-import type { ActionKey, CloseButtonMode, HotkeyView } from "./types";
+import type {
+  Accent,
+  ActionKey,
+  Appearance,
+  CloseButtonMode,
+  FontFamily,
+  HotkeyView,
+  ThemePref,
+} from "./types";
+
 type AutoDeleteDays = 0 | 7 | 14 | 30;
+type TabId = "appearance" | "hotkeys" | "speech";
 
 interface DraftHotkey {
   action: ActionKey;
@@ -21,10 +33,47 @@ const DEFAULTS: Record<ActionKey, { accelerator: string; pretty: string }> = {
   ocr: { accelerator: "CommandOrControl+Shift+KeyS", pretty: "⇧⌘S" },
 };
 
+const DEFAULT_APPEARANCE: Appearance = {
+  theme: "system",
+  accent: "blue",
+  font_family: "system",
+  editor_font_size: 16,
+};
+
+const ACCENTS: Array<{ id: Accent; labelKey: MessageKey }> = [
+  { id: "blue", labelKey: "accentBlue" },
+  { id: "indigo", labelKey: "accentIndigo" },
+  { id: "emerald", labelKey: "accentEmerald" },
+  { id: "amber", labelKey: "accentAmber" },
+  { id: "coral", labelKey: "accentCoral" },
+];
+
+const FONTS: Array<{ id: FontFamily; labelKey: MessageKey }> = [
+  { id: "system", labelKey: "fontSystem" },
+  { id: "serif", labelKey: "fontSerif" },
+  { id: "mono", labelKey: "fontMono" },
+];
+
+const THEMES: Array<{ id: ThemePref; labelKey: MessageKey }> = [
+  { id: "system", labelKey: "themeSystem" },
+  { id: "light", labelKey: "themeLight" },
+  { id: "dark", labelKey: "themeDark" },
+];
+
 let overlayEl: HTMLElement | null = null;
 
 function isModifierCode(code: string): boolean {
-  return ["MetaLeft", "MetaRight", "ControlLeft", "ControlRight", "AltLeft", "AltRight", "ShiftLeft", "ShiftRight", "CapsLock"].includes(code);
+  return [
+    "MetaLeft",
+    "MetaRight",
+    "ControlLeft",
+    "ControlRight",
+    "AltLeft",
+    "AltRight",
+    "ShiftLeft",
+    "ShiftRight",
+    "CapsLock",
+  ].includes(code);
 }
 
 function isFunctionKey(code: string): boolean {
@@ -72,6 +121,14 @@ export function openSettings(): void {
   }
 
   const boot = window.__nori.getBoot();
+  const initialAppearance: Appearance = {
+    theme: boot.config.theme ?? "system",
+    accent: boot.config.accent ?? "blue",
+    font_family: boot.config.font_family ?? "system",
+    editor_font_size: boot.config.editor_font_size ?? 16,
+  };
+  let appearance: Appearance = { ...initialAppearance };
+  let saved = false;
   const draft: DraftHotkey[] = boot.config.hotkeys.map((item: HotkeyView) => ({
     action: item.action,
     label: item.label,
@@ -91,11 +148,13 @@ export function openSettings(): void {
       ? boot.config.auto_delete_days
       : 0;
   let recording: ActionKey | null = null;
+  let activeTab: TabId = "appearance";
 
   const overlay = createOverlay(
     "settings-overlay",
     () => {
       overlayEl = null;
+      if (!saved) applyAppearance(initialAppearance);
       window.__nori.editor.focus();
     },
     true,
@@ -115,105 +174,157 @@ export function openSettings(): void {
       <button class="icon-button" data-close aria-label="${t("close")}">✕</button>
     </div>
 
-    <section class="settings-section">
-      <div class="section-label">${t("globalHotkeys")} <span>${t("pressCombination")}</span></div>
-      <div class="hotkey-list" id="hotkey-list"></div>
-      <p class="settings-error" id="settings-error" role="alert"></p>
-    </section>
+    <div class="settings-tabs" role="tablist" aria-label="${t("settingsHeading")}">
+      <span class="settings-tab-indicator" id="settings-tab-indicator" aria-hidden="true"></span>
+      <button type="button" class="settings-tab" role="tab" data-tab="appearance" aria-selected="false">${t("settingsTabAppearance")}</button>
+      <button type="button" class="settings-tab" role="tab" data-tab="hotkeys" aria-selected="false">${t("settingsTabHotkeys")}</button>
+      <button type="button" class="settings-tab" role="tab" data-tab="speech" aria-selected="false">${t("settingsTabSpeech")}</button>
+    </div>
 
-    <section class="settings-section">
-      <div class="section-label">${t("language")} <span>${t("languageHint")}</span></div>
-      <div class="tray-row">
-        <div class="hotkey-label">
-          <span class="hotkey-action">${t("language")}</span>
-          <span class="hotkey-description">${t("languageHint")}</span>
-        </div>
-        <div class="segmented" id="language" role="group" aria-label="${t("language")}">
-          <button type="button" data-language="en">EN</button>
-          <button type="button" data-language="ru">RU</button>
-        </div>
-      </div>
-    </section>
+    <div class="settings-body">
+      <div class="settings-pane" data-pane="appearance" role="tabpanel">
+        <section class="settings-section">
+          <div class="section-label">${t("themeLabel")} <span>${t("themeHint")}</span></div>
+          <div class="segmented segmented-wide" id="theme" role="group" aria-label="${t("themeLabel")}">
+            ${THEMES.map(
+              (item) =>
+                `<button type="button" data-theme="${item.id}">${t(item.labelKey)}</button>`,
+            ).join("")}
+          </div>
+          <div class="tray-row appearance-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("accentLabel")}</span>
+              <span class="hotkey-description">${t("accentHint")}</span>
+            </div>
+            <div class="accent-picker" id="accent" role="group" aria-label="${t("accentLabel")}">
+              ${ACCENTS.map(
+                (item) =>
+                  `<button type="button" class="accent-swatch accent-${item.id}" data-accent="${item.id}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
+              ).join("")}
+            </div>
+          </div>
+        </section>
 
-    <section class="settings-section">
-      <div class="section-label">${t("tabsSection")} <span>${t("tabsSectionHint")}</span></div>
-      <div class="tray-row">
-        <div class="hotkey-label">
-          <span class="hotkey-action">${t("closeButtonMode")}</span>
-          <span class="hotkey-description">${t("closeButtonHint")}</span>
-        </div>
-        <div class="segmented" id="close-mode" role="group" aria-label="${t("closeButtonMode")}">
-          <button type="button" data-close-mode="hide">${t("closeButtonHide")}</button>
-          <button type="button" data-close-mode="delete">${t("closeButtonDelete")}</button>
-        </div>
-      </div>
-      <div class="tray-row">
-        <div class="hotkey-label">
-          <span class="hotkey-action">${t("autoDeleteSection")}</span>
-          <span class="hotkey-description">${t("autoDeleteHint")}</span>
-        </div>
-        <div class="segmented" id="auto-delete" role="group" aria-label="${t("autoDeleteSection")}">
-          <button type="button" data-days="0">${t("autoDeleteOff")}</button>
-          <button type="button" data-days="7">7</button>
-          <button type="button" data-days="14">14</button>
-          <button type="button" data-days="30">30</button>
-        </div>
-      </div>
-    </section>
+        <section class="settings-section">
+          <div class="section-label">${t("editorFontLabel")} <span>${t("editorFontHint")}</span></div>
+          <div class="segmented segmented-wide" id="font-family" role="group" aria-label="${t("editorFontLabel")}">
+            ${FONTS.map(
+              (item) =>
+                `<button type="button" data-font-family="${item.id}">${t(item.labelKey)}</button>`,
+            ).join("")}
+          </div>
+          <div class="opacity-row font-size-row">
+            <input id="font-size" type="range" min="14" max="18" step="1" value="${appearance.editor_font_size}" aria-label="${t("fontSizeLabel")}" />
+            <span class="opacity-value" id="font-size-value">${appearance.editor_font_size}px</span>
+          </div>
+          <p class="settings-hint">${t("fontSizeHint")}</p>
+        </section>
 
-    <section class="settings-section">
-      <div class="section-label">${t("ghostOverlaySection")} <span>${t("clickThrough")}</span></div>
-      <div class="opacity-row">
-        <input id="opacity" type="range" min="15" max="95" step="1" value="${opacity}" />
-        <span class="opacity-value" id="opacity-value">${opacity}%</span>
+        <section class="settings-section">
+          <div class="section-label">${t("language")} <span>${t("languageHint")}</span></div>
+          <div class="tray-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("language")}</span>
+              <span class="hotkey-description">${t("languageHint")}</span>
+            </div>
+            <div class="segmented" id="language" role="group" aria-label="${t("language")}">
+              <button type="button" data-language="en">EN</button>
+              <button type="button" data-language="ru">RU</button>
+            </div>
+          </div>
+        </section>
       </div>
-      <p class="settings-hint">${t("ghostHint")}</p>
-    </section>
 
-    <section class="settings-section">
-      <div class="section-label">${t("menuBar")} <span>${t("optionalTray")}</span></div>
-      <div class="tray-row">
-        <div class="hotkey-label">
-          <span class="hotkey-action">${t("showIcon")}</span>
-          <span class="hotkey-description">${t("clickMask")}</span>
-        </div>
-        <div class="segmented" id="tray-mode" role="group" aria-label="${t("menuBarVisibility")}">
-          <button type="button" data-mode="always">${t("always")}</button>
-          <button type="button" data-mode="recording">${t("whileRecording")}</button>
-          <button type="button" data-mode="hidden">${t("hidden")}</button>
-        </div>
+      <div class="settings-pane hidden" data-pane="hotkeys" role="tabpanel">
+        <section class="settings-section">
+          <div class="section-label">${t("globalHotkeys")} <span>${t("pressCombination")}</span></div>
+          <div class="hotkey-list" id="hotkey-list"></div>
+          <p class="settings-error" id="settings-error" role="alert"></p>
+        </section>
       </div>
-    </section>
 
-    <section class="settings-section">
-      <div class="section-label">${t("transcription")} <span>${t("localWhisper")}</span></div>
-      <div class="tray-row">
-        <div class="hotkey-label">
-          <span class="hotkey-action">${t("speechModel")}</span>
-          <span class="hotkey-description">${t("whisperHint")}</span>
-        </div>
-        <div class="segmented" id="whisper-model" role="group" aria-label="${t("speechModel")}">
-          <button type="button" data-model="small">${t("whisperSmall")}</button>
-          <button type="button" data-model="large">${t("whisperLarge")}</button>
-        </div>
-      </div>
-    </section>
+      <div class="settings-pane hidden" data-pane="speech" role="tabpanel">
+        <section class="settings-section">
+          <div class="section-label">${t("ghostOverlaySection")} <span>${t("clickThrough")}</span></div>
+          <div class="opacity-row">
+            <input id="opacity" type="range" min="15" max="95" step="1" value="${opacity}" />
+            <span class="opacity-value" id="opacity-value">${opacity}%</span>
+          </div>
+          <p class="settings-hint">${t("ghostHint")}</p>
+        </section>
 
-    <section class="settings-section compact">
-      <div class="section-label">${t("permissions")} <span>${t("permissionKinds")}</span></div>
-      <div class="notes-path">
-        <span>${t("recheckAccess")}</span>
-        <button class="button subtle small" id="check-permissions">${t("checkPermissions")}</button>
-      </div>
-    </section>
+        <section class="settings-section">
+          <div class="section-label">${t("menuBar")} <span>${t("optionalTray")}</span></div>
+          <div class="tray-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("showIcon")}</span>
+              <span class="hotkey-description">${t("clickMask")}</span>
+            </div>
+            <div class="segmented" id="tray-mode" role="group" aria-label="${t("menuBarVisibility")}">
+              <button type="button" data-mode="always">${t("always")}</button>
+              <button type="button" data-mode="recording">${t("whileRecording")}</button>
+              <button type="button" data-mode="hidden">${t("hidden")}</button>
+            </div>
+          </div>
+        </section>
 
-    <section class="settings-section compact">
-      <div class="section-label">${t("notesSection")}</div>
-      <div class="notes-path">
-        <span>~/Documents/Nori</span>
-        <button class="button subtle small" id="reveal-folder">${t("reveal")}</button>
+        <section class="settings-section">
+          <div class="section-label">${t("transcription")} <span>${t("localWhisper")}</span></div>
+          <div class="tray-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("speechModel")}</span>
+              <span class="hotkey-description">${t("whisperHint")}</span>
+            </div>
+            <div class="segmented" id="whisper-model" role="group" aria-label="${t("speechModel")}">
+              <button type="button" data-model="small">${t("whisperSmall")}</button>
+              <button type="button" data-model="large">${t("whisperLarge")}</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="section-label">${t("tabsSection")} <span>${t("tabsSectionHint")}</span></div>
+          <div class="tray-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("closeButtonMode")}</span>
+              <span class="hotkey-description">${t("closeButtonHint")}</span>
+            </div>
+            <div class="segmented" id="close-mode" role="group" aria-label="${t("closeButtonMode")}">
+              <button type="button" data-close-mode="hide">${t("closeButtonHide")}</button>
+              <button type="button" data-close-mode="delete">${t("closeButtonDelete")}</button>
+            </div>
+          </div>
+          <div class="tray-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("autoDeleteSection")}</span>
+              <span class="hotkey-description">${t("autoDeleteHint")}</span>
+            </div>
+            <div class="segmented" id="auto-delete" role="group" aria-label="${t("autoDeleteSection")}">
+              <button type="button" data-days="0">${t("autoDeleteOff")}</button>
+              <button type="button" data-days="7">7</button>
+              <button type="button" data-days="14">14</button>
+              <button type="button" data-days="30">30</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings-section compact">
+          <div class="section-label">${t("permissions")} <span>${t("permissionKinds")}</span></div>
+          <div class="notes-path">
+            <span>${t("recheckAccess")}</span>
+            <button class="button subtle small" id="check-permissions">${t("checkPermissions")}</button>
+          </div>
+        </section>
+
+        <section class="settings-section compact">
+          <div class="section-label">${t("notesSection")}</div>
+          <div class="notes-path">
+            <span>~/Documents/Nori</span>
+            <button class="button subtle small" id="reveal-folder">${t("reveal")}</button>
+          </div>
+        </section>
       </div>
-    </section>
+    </div>
 
     <footer class="settings-footer">
       <button class="button ghost" id="reset-defaults">${t("resetDefaults")}</button>
@@ -227,44 +338,185 @@ export function openSettings(): void {
     const errorEl = panel.querySelector<HTMLElement>("#settings-error")!;
     const opacityInput = panel.querySelector<HTMLInputElement>("#opacity")!;
     const opacityValue = panel.querySelector<HTMLElement>("#opacity-value")!;
+    const fontSizeInput = panel.querySelector<HTMLInputElement>("#font-size")!;
+    const fontSizeValue = panel.querySelector<HTMLElement>("#font-size-value")!;
     const trayModeEl = panel.querySelector<HTMLElement>("#tray-mode")!;
     const whisperModelEl = panel.querySelector<HTMLElement>("#whisper-model")!;
     const languageEl = panel.querySelector<HTMLElement>("#language")!;
     const closeModeEl = panel.querySelector<HTMLElement>("#close-mode")!;
     const autoDeleteEl = panel.querySelector<HTMLElement>("#auto-delete")!;
+    const themeEl = panel.querySelector<HTMLElement>("#theme")!;
+    const accentEl = panel.querySelector<HTMLElement>("#accent")!;
+    const fontFamilyEl = panel.querySelector<HTMLElement>("#font-family")!;
     const saveButton = panel.querySelector<HTMLButtonElement>("#save-settings")!;
+    const tabIndicator = panel.querySelector<HTMLElement>("#settings-tab-indicator")!;
 
     const showError = (message: string): void => {
       errorEl.textContent = message;
     };
 
+    const activateTab = (tab: TabId): void => {
+      activeTab = tab;
+      for (const button of Array.from(
+        panel.querySelectorAll<HTMLButtonElement>(".settings-tab"),
+      )) {
+        const selected = button.dataset.tab === tab;
+        button.classList.toggle("active", selected);
+        button.setAttribute("aria-selected", String(selected));
+      }
+      for (const pane of Array.from(
+        panel.querySelectorAll<HTMLElement>(".settings-pane"),
+      )) {
+        pane.classList.toggle("hidden", pane.dataset.pane !== tab);
+      }
+      requestAnimationFrame(() => {
+        const button = panel.querySelector<HTMLButtonElement>(
+          `.settings-tab[data-tab="${tab}"]`,
+        );
+        if (!button) return;
+        tabIndicator.style.width = `${button.offsetWidth}px`;
+        tabIndicator.style.transform = `translateX(${button.offsetLeft}px)`;
+      });
+    };
+
+    for (const button of Array.from(
+      panel.querySelectorAll<HTMLButtonElement>(".settings-tab"),
+    )) {
+      button.addEventListener("click", () => {
+        const tab = button.dataset.tab;
+        if (tab === "appearance" || tab === "hotkeys" || tab === "speech") {
+          activateTab(tab);
+        }
+      });
+    }
+
+    const renderAppearance = (): void => {
+      for (const button of Array.from(
+        themeEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        const active = button.dataset.theme === appearance.theme;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      for (const button of Array.from(
+        accentEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        const active = button.dataset.accent === appearance.accent;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      for (const button of Array.from(
+        fontFamilyEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        const active = button.dataset.fontFamily === appearance.font_family;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      fontSizeInput.value = String(appearance.editor_font_size);
+      fontSizeValue.textContent = `${appearance.editor_font_size}px`;
+      fontSizeInput.style.setProperty(
+        "--fill",
+        `${((appearance.editor_font_size - 14) / 4) * 100}%`,
+      );
+    };
+
+    const previewAppearance = (): void => {
+      renderAppearance();
+      applyAppearance(appearance);
+    };
+
+    for (const button of Array.from(
+      themeEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
+      button.addEventListener("click", () => {
+        const theme = button.dataset.theme;
+        appearance.theme =
+          theme === "light" || theme === "dark" ? theme : "system";
+        previewAppearance();
+      });
+    }
+
+    for (const button of Array.from(
+      accentEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
+      button.addEventListener("click", () => {
+        const accent = button.dataset.accent;
+        if (
+          accent === "blue" ||
+          accent === "indigo" ||
+          accent === "emerald" ||
+          accent === "amber" ||
+          accent === "coral"
+        ) {
+          appearance.accent = accent;
+          previewAppearance();
+        }
+      });
+    }
+
+    for (const button of Array.from(
+      fontFamilyEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
+      button.addEventListener("click", () => {
+        const family = button.dataset.fontFamily;
+        appearance.font_family =
+          family === "serif" || family === "mono" ? family : "system";
+        previewAppearance();
+      });
+    }
+
+    fontSizeInput.addEventListener("input", () => {
+      appearance.editor_font_size = Math.min(
+        18,
+        Math.max(14, Math.round(Number(fontSizeInput.value) || 16)),
+      );
+      previewAppearance();
+    });
+    renderAppearance();
+    applyAppearance(appearance);
+
     const renderTrayMode = (): void => {
-      for (const button of Array.from(trayModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      for (const button of Array.from(
+        trayModeEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
         button.classList.toggle("active", button.dataset.mode === trayMode);
-        button.setAttribute("aria-pressed", String(button.dataset.mode === trayMode));
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.mode === trayMode),
+        );
       }
     };
 
-    for (const button of Array.from(trayModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
+    for (const button of Array.from(
+      trayModeEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
       button.addEventListener("click", () => {
-        trayMode = button.dataset.mode === "recording"
-          ? "recording"
-          : button.dataset.mode === "hidden"
-            ? "hidden"
-            : "always";
+        trayMode =
+          button.dataset.mode === "recording"
+            ? "recording"
+            : button.dataset.mode === "hidden"
+              ? "hidden"
+              : "always";
         renderTrayMode();
       });
     }
     renderTrayMode();
 
     const renderWhisperModel = (): void => {
-      for (const button of Array.from(whisperModelEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      for (const button of Array.from(
+        whisperModelEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
         button.classList.toggle("active", button.dataset.model === whisperModel);
-        button.setAttribute("aria-pressed", String(button.dataset.model === whisperModel));
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.model === whisperModel),
+        );
       }
     };
 
-    for (const button of Array.from(whisperModelEl.querySelectorAll<HTMLButtonElement>("button"))) {
+    for (const button of Array.from(
+      whisperModelEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
       button.addEventListener("click", () => {
         whisperModel = button.dataset.model === "large" ? "large" : "small";
         renderWhisperModel();
@@ -273,13 +525,20 @@ export function openSettings(): void {
     renderWhisperModel();
 
     const renderLanguage = (): void => {
-      for (const button of Array.from(languageEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      for (const button of Array.from(
+        languageEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
         button.classList.toggle("active", button.dataset.language === language);
-        button.setAttribute("aria-pressed", String(button.dataset.language === language));
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.language === language),
+        );
       }
     };
 
-    for (const button of Array.from(languageEl.querySelectorAll<HTMLButtonElement>("button"))) {
+    for (const button of Array.from(
+      languageEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
       button.addEventListener("click", async () => {
         const next: Lang = button.dataset.language === "ru" ? "ru" : "en";
         if (next === language) return;
@@ -288,9 +547,11 @@ export function openSettings(): void {
         // persist so the choice survives relaunch.
         window.__nori.applyLanguage(next);
         render();
+        applyAppearance(appearance);
         try {
           const config = await api.updateSettings({ language: next });
           window.__nori.setConfig(config);
+          applyAppearance(appearance);
         } catch (error) {
           showToast(String(error), "danger");
         }
@@ -299,13 +560,23 @@ export function openSettings(): void {
     renderLanguage();
 
     const renderCloseMode = (): void => {
-      for (const button of Array.from(closeModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
-        button.classList.toggle("active", button.dataset.closeMode === closeMode);
-        button.setAttribute("aria-pressed", String(button.dataset.closeMode === closeMode));
+      for (const button of Array.from(
+        closeModeEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        button.classList.toggle(
+          "active",
+          button.dataset.closeMode === closeMode,
+        );
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.closeMode === closeMode),
+        );
       }
     };
 
-    for (const button of Array.from(closeModeEl.querySelectorAll<HTMLButtonElement>("button"))) {
+    for (const button of Array.from(
+      closeModeEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
       button.addEventListener("click", () => {
         closeMode = button.dataset.closeMode === "delete" ? "delete" : "hide";
         renderCloseMode();
@@ -314,14 +585,18 @@ export function openSettings(): void {
     renderCloseMode();
 
     const renderAutoDelete = (): void => {
-      for (const button of Array.from(autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"))) {
+      for (const button of Array.from(
+        autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
         const active = Number(button.dataset.days) === autoDeleteDays;
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       }
     };
 
-    for (const button of Array.from(autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"))) {
+    for (const button of Array.from(
+      autoDeleteEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
       button.addEventListener("click", () => {
         const days = Number(button.dataset.days);
         autoDeleteDays =
@@ -378,7 +653,12 @@ export function openSettings(): void {
         cancelRecording();
         return;
       }
-      if (!event.metaKey && !event.ctrlKey && !event.altKey && !isFunctionKey(code)) {
+      if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !isFunctionKey(code)
+      ) {
         showError(t("holdModifier"));
         return;
       }
@@ -415,7 +695,9 @@ export function openSettings(): void {
     opacityInput.style.setProperty("--fill", `${((opacity - 15) / 80) * 100}%`);
 
     panel.querySelectorAll("[data-close]").forEach((button) => {
-      button.addEventListener("click", () => overlay.dispatchEvent(new CustomEvent("nori:close")));
+      button.addEventListener("click", () =>
+        overlay.dispatchEvent(new CustomEvent("nori:close")),
+      );
     });
 
     panel.querySelector("#reset-defaults")?.addEventListener("click", () => {
@@ -436,6 +718,8 @@ export function openSettings(): void {
       renderCloseMode();
       autoDeleteDays = 0;
       renderAutoDelete();
+      appearance = { ...DEFAULT_APPEARANCE };
+      previewAppearance();
       showError("");
       renderHotkeys();
     });
@@ -465,7 +749,9 @@ export function openSettings(): void {
       );
       try {
         const modelFile =
-          whisperModel === "small" ? "ggml-small.bin" : "ggml-large-v3-turbo-q5_0.bin";
+          whisperModel === "small"
+            ? "ggml-small.bin"
+            : "ggml-large-v3-turbo-q5_0.bin";
         const config = await api.updateSettings({
           hotkeys,
           ghost_opacity: opacity / 100,
@@ -474,7 +760,12 @@ export function openSettings(): void {
           language,
           close_button_mode: closeMode,
           auto_delete_days: autoDeleteDays,
+          theme: appearance.theme,
+          accent: appearance.accent,
+          font_family: appearance.font_family,
+          editor_font_size: appearance.editor_font_size,
         });
+        saved = true;
         window.__nori.setConfig(config);
         window.__nori.applyLanguage(config.language);
         showToast(t("settingsSaved"), "success");
@@ -489,8 +780,11 @@ export function openSettings(): void {
 
     renderHotkeys();
     renderLanguage();
+    activateTab(activeTab);
   };
 
   render();
-  panel.querySelector<HTMLInputElement>("#opacity")?.focus();
+  panel
+    .querySelector<HTMLButtonElement>(`.settings-tab[data-tab="${activeTab}"]`)
+    ?.focus({ preventScroll: true });
 }

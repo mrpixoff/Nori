@@ -13,8 +13,57 @@ pub const MAX_GHOST_OPACITY: f64 = 0.95;
 pub const DEFAULT_WHISPER_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 pub const SMALL_WHISPER_MODEL: &str = "ggml-small.bin";
 pub const LEGACY_WHISPER_MODEL: &str = "ggml-base.bin";
-pub const CONFIG_VERSION: u32 = 6;
+pub const CONFIG_VERSION: u32 = 7;
 pub const AUTO_DELETE_CHOICES: [u32; 4] = [0, 7, 14, 30];
+
+/// Appearance preference persisted in config.json.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    Blue,
+    Indigo,
+    Emerald,
+    Amber,
+    Coral,
+}
+
+impl Default for Accent {
+    fn default() -> Self {
+        Self::Blue
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FontFamily {
+    System,
+    Serif,
+    Mono,
+}
+
+impl Default for FontFamily {
+    fn default() -> Self {
+        Self::System
+    }
+}
+
+pub const MIN_EDITOR_FONT_SIZE: u8 = 14;
+pub const MAX_EDITOR_FONT_SIZE: u8 = 18;
+pub const DEFAULT_EDITOR_FONT_SIZE: u8 = 16;
 
 /// UI language. Detected from the macOS locale on first launch, then persisted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,6 +293,14 @@ pub struct NoriConfig {
     pub close_button_mode: CloseButtonMode,
     /// Purge notes untouched for this many days on launch. 0 disables it.
     pub auto_delete_days: u32,
+    /// System / light / dark appearance.
+    pub theme: Theme,
+    /// Accent color for active tabs, selection and controls.
+    pub accent: Accent,
+    /// Editor typeface group.
+    pub font_family: FontFamily,
+    /// Editor font size in CSS pixels (14–18).
+    pub editor_font_size: u8,
 }
 
 impl Default for NoriConfig {
@@ -262,6 +319,10 @@ impl Default for NoriConfig {
             language: Language::default(),
             close_button_mode: CloseButtonMode::default(),
             auto_delete_days: 0,
+            theme: Theme::default(),
+            accent: Accent::default(),
+            font_family: FontFamily::default(),
+            editor_font_size: DEFAULT_EDITOR_FONT_SIZE,
         }
     }
 }
@@ -277,6 +338,9 @@ impl NoriConfig {
         if !AUTO_DELETE_CHOICES.contains(&self.auto_delete_days) {
             self.auto_delete_days = 0;
         }
+        self.editor_font_size = self
+            .editor_font_size
+            .clamp(MIN_EDITOR_FONT_SIZE, MAX_EDITOR_FONT_SIZE);
         if self.version < CONFIG_VERSION {
             // Base and Small used to be the implicit defaults. Upgrade those
             // exact values to Large v3 Turbo once; an explicit other model is

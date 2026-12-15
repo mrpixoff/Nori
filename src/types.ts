@@ -25,7 +25,20 @@ export interface HotkeyView {
 
 export type Language = "en" | "ru";
 
-export interface ConfigView {
+export type ThemePref = "system" | "light" | "dark";
+
+export type Accent = "blue" | "indigo" | "emerald" | "amber" | "coral";
+
+export type FontFamily = "system" | "serif" | "mono";
+
+export interface Appearance {
+  theme: ThemePref;
+  accent: Accent;
+  font_family: FontFamily;
+  editor_font_size: number;
+}
+
+export interface ConfigView extends Appearance {
   hotkeys: HotkeyView[];
   ghost_opacity: number;
   active_note: string | null;

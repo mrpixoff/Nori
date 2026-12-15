@@ -11,7 +11,7 @@ mod qr;
 mod transcribe;
 mod tray;
 
-use config::{Action, CloseButtonMode, Hotkeys, Language, NoriConfig, TrayMode};
+use config::{Accent, Action, CloseButtonMode, FontFamily, Hotkeys, Language, NoriConfig, Theme, TrayMode};
 use hotkeys::HotkeyService;
 use notes::{NoteMeta, NotesStore, SaveResult};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,10 @@ pub struct ConfigView {
     pub language: Language,
     pub close_button_mode: CloseButtonMode,
     pub auto_delete_days: u32,
+    pub theme: Theme,
+    pub accent: Accent,
+    pub font_family: FontFamily,
+    pub editor_font_size: u8,
 }
 
 #[derive(Debug, Serialize)]
@@ -101,6 +105,10 @@ pub struct SettingsUpdate {
     pub language: Option<Language>,
     pub close_button_mode: Option<CloseButtonMode>,
     pub auto_delete_days: Option<u32>,
+    pub theme: Option<Theme>,
+    pub accent: Option<Accent>,
+    pub font_family: Option<FontFamily>,
+    pub editor_font_size: Option<u8>,
 }
 
 fn config_view(config: &NoriConfig) -> ConfigView {
@@ -126,6 +134,10 @@ fn config_view(config: &NoriConfig) -> ConfigView {
         language: config.language,
         close_button_mode: config.close_button_mode,
         auto_delete_days: config.auto_delete_days,
+        theme: config.theme,
+        accent: config.accent,
+        font_family: config.font_family,
+        editor_font_size: config.editor_font_size,
     }
 }
 
@@ -406,6 +418,18 @@ fn update_settings(
     }
     if let Some(days) = update.auto_delete_days {
         config.auto_delete_days = days;
+    }
+    if let Some(theme) = update.theme {
+        config.theme = theme;
+    }
+    if let Some(accent) = update.accent {
+        config.accent = accent;
+    }
+    if let Some(family) = update.font_family {
+        config.font_family = family;
+    }
+    if let Some(size) = update.editor_font_size {
+        config.editor_font_size = size;
     }
     config.normalize();
 

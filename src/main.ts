@@ -16,6 +16,7 @@ import {
 import { Editor } from "./editor";
 import type { CalcLine } from "./types";
 import { V2Chrome } from "./v2";
+import { applyAppearance } from "./appearance";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
 import { openSettings } from "./settings";
@@ -39,7 +40,7 @@ app.innerHTML = `
   <div class="app-card" id="app-card">
     <header class="statusbar" data-tauri-drag-region>
       <div class="status-left" data-tauri-drag-region>
-        <span class="brand-mark" aria-hidden="true">N</span>
+        <button class="brand-button" id="brand-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="${t("menuLabel")}" title="${t("menuLabel")}">N</button>
         <div class="tab-scroll" id="tab-scroll">
           <div class="tab-strip" id="tab-strip" role="tablist" aria-label="${t("openNotes")}"></div>
         </div>
@@ -66,7 +67,13 @@ app.innerHTML = `
         <span class="sep">·</span>
         <kbd>⌘,</kbd><span id="hint-settings">${t("settings")}</span>
       </span>
-      <span class="footer-right" id="footer-right">Markdown</span>
+      <span class="footer-right" id="footer-right">
+        <span id="footer-ln">Ln 1</span>
+        <span class="footer-sep">·</span>
+        <span id="footer-words">0 ${t("footerWords", { n: "" }).trim()}</span>
+        <span class="footer-sep">·</span>
+        <span id="footer-chars">0 ${t("footerChars", { n: "" }).trim()}</span>
+      </span>
     </footer>
     <div class="all-notes hidden" id="all-notes" role="dialog" aria-label="${t("allNotes")}">
       <div class="all-notes-head">
@@ -86,7 +93,9 @@ const noteCount = document.querySelector<HTMLButtonElement>("#note-count")!;
 const allNotes = document.querySelector<HTMLDivElement>("#all-notes")!;
 const allNotesList = document.querySelector<HTMLDivElement>("#all-notes-list")!;
 const allNotesNew = document.querySelector<HTMLButtonElement>("#all-notes-new")!;
-const footerRight = document.querySelector<HTMLSpanElement>("#footer-right")!;
+const footerLn = document.querySelector<HTMLSpanElement>("#footer-ln")!;
+const footerWords = document.querySelector<HTMLSpanElement>("#footer-words")!;
+const footerChars = document.querySelector<HTMLSpanElement>("#footer-chars")!;
 const ghostBadge = document.querySelector<HTMLSpanElement>("#ghost-badge")!;
 const recBadge = document.querySelector<HTMLSpanElement>("#rec-badge")!;
 const overlayRoot = document.querySelector<HTMLDivElement>("#overlay-root")!;
@@ -115,13 +124,13 @@ const editor = new Editor(editorRoot, {
     scheduleSave();
     scheduleCalc();
     updateFooter();
+    updateFooterCounts();
     renderTabs();
     refreshImagePreviews();
-    chrome?.refreshStatus();
     window.dispatchEvent(new CustomEvent("nori:input"));
   },
   onCursorLine: (line) => {
-    footerRight.textContent = `Ln ${line + 1}`;
+    updateFooterLine(line);
     refreshImagePreviews();
   },
   onCalcInsert: (line, result) => {
@@ -145,7 +154,7 @@ chrome = new V2Chrome({
     editor.focus();
     editor.insertSketch();
   },
-  getSaveLabel: () => saveState.textContent ?? "",
+  openSettings: () => openSettings(),
 });
 
 async function saveNoteAs(): Promise<void> {
@@ -616,7 +625,6 @@ function setSaveState(label: string, tone: "saved" | "saving" | "error" | "idle"
   lastSaveTone = tone;
   saveState.className = `save-indicator ${tone}`;
   saveState.innerHTML = `<span class="save-dot"></span>${label}`;
-  chrome?.refreshStatus();
 }
 
 function setGhostBadge(active: boolean): void {
@@ -656,6 +664,7 @@ function applyLanguage(language: Lang): void {
   renderTabs();
   if (!allNotes.classList.contains("hidden")) renderAllNotes();
   updateFooter();
+  updateFooterCounts();
   chrome?.refreshLabels();
 }
 
@@ -775,9 +784,10 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
   editor.setCalcLines([]);
   scheduleCalc();
   updateFooter();
+  updateFooterCounts();
+  footerLn.textContent = "Ln 1";
   renderTabs();
   refreshImagePreviews();
-  chrome?.refreshStatus();
 }
 
 async function refreshActiveIfClean(name: string): Promise<void> {
@@ -822,9 +832,28 @@ function updateFooter(): void {
   if (ghostHint && ghost) ghostHint.textContent = ghost.pretty;
 }
 
+function footerText(): string {
+  return editor.value
+    .split("\n")
+    .filter((line) => !/^\s*<!--\s*nori-sketch:v1:/.test(line))
+    .join("\n");
+}
+
+function updateFooterCounts(): void {
+  const text = footerText();
+  const trimmed = text.trim();
+  const words = trimmed ? trimmed.split(/\s+/).length : 0;
+  footerWords.textContent = t("footerWords", { n: words });
+  footerChars.textContent = t("footerChars", { n: text.length });
+}
+
+function updateFooterLine(line: number): void {
+  footerLn.textContent = `Ln ${line + 1}`;
+}
+
 function updateCursorFooter(): void {
   const line = editor.currentLine();
-  footerRight.textContent = `Ln ${line.index + 1}`;
+  updateFooterLine(line.index);
 }
 
 async function initialize(): Promise<void> {
@@ -840,6 +869,7 @@ async function initialize(): Promise<void> {
     if (!openTabs.includes(boot.note)) openTabs.push(boot.note);
     persistTabs();
     applyNote(boot.note, boot.content, boot.temp_remaining_secs);
+    applyAppearance(boot.config);
     renderNotesCount();
     updateFooter();
     setSaveState(t("saved"), "saved");
@@ -969,6 +999,12 @@ async function initialize(): Promise<void> {
     }
   });
 
+  window
+    .matchMedia("(prefers-color-scheme: dark)")
+    .addEventListener("change", () => {
+      if (boot) applyAppearance(boot.config);
+    });
+
   document.addEventListener("keydown", (event) => {
     const meta = event.metaKey || event.ctrlKey;
     if (event.code === "Escape") {
@@ -1006,21 +1042,11 @@ async function initialize(): Promise<void> {
       void saveNoteAs();
       return;
     }
-    if (meta && event.altKey && event.code === "KeyF") {
-      event.preventDefault();
-      chrome?.toggleFocusMode();
-      return;
-    }
     if (meta && event.altKey && event.code === "KeyD") {
       event.preventDefault();
       chrome?.closeSearch();
       editor.focus();
       editor.insertSketch();
-      return;
-    }
-    if (event.altKey && !meta && !event.ctrlKey && event.code === "KeyT") {
-      event.preventDefault();
-      chrome?.showToolbar();
       return;
     }
     if (meta && event.code === "KeyK") {
@@ -1116,7 +1142,9 @@ window.__nori = {
   },
   setConfig: (config) => {
     if (boot) boot.config = config;
+    applyAppearance(config);
     updateFooter();
+    updateFooterCounts();
   },
   applyLanguage: (language) => {
     if (boot) boot.config.language = language;
