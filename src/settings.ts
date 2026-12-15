@@ -221,7 +221,6 @@ export function openSettings(): void {
         </section>
 
         <section class="settings-section">
-          <div class="section-label">${t("language")} <span>${t("languageHint")}</span></div>
           <div class="tray-row">
             <div class="hotkey-label">
               <span class="hotkey-action">${t("language")}</span>

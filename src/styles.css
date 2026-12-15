@@ -2880,23 +2880,21 @@ html[data-theme="light"] .sketch-done:hover {
 }
 
 html[data-theme="light"] {
-  --bg: #faf8f5;
-  --surface: #f1ede4;
-  --surface-2: #e9e4d9;
-  --border: #ddd7ca;
-  --border-soft: #e7e1d6;
-  --text: #1c1b18;
-  --text-dim: #66625b;
-  --text-faint: #99938a;
+  --bg: #fcfbf9;
+  --surface: #f3f1ec;
+  --surface-2: #eae7e0;
+  --border: rgba(0, 0, 0, 0.12);
+  --border-soft: rgba(0, 0, 0, 0.08);
+  --text: #18181b;
+  --text-dim: #52525b;
+  --text-faint: #71717a;
   --accent: #007aff;
   --accent-soft: rgba(0, 122, 255, 0.16);
-  --menu-bg: rgba(255, 253, 249, 0.82);
-  --menu-border: rgba(28, 25, 20, 0.1);
-  --menu-hover: rgba(28, 25, 20, 0.06);
-  --field-bg: #fbf9f6;
-  --sheet-shadow:
-    0 12px 32px rgba(28, 25, 20, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  --menu-bg: #ffffff;
+  --menu-border: rgba(0, 0, 0, 0.1);
+  --menu-hover: rgba(0, 0, 0, 0.055);
+  --field-bg: #f7f5f1;
+  --sheet-shadow: none;
 }
 
 html[data-accent="blue"] {
@@ -3778,5 +3776,363 @@ html[data-theme="light"] .ghost-badge {
   background: var(--accent-soft);
   color: var(--accent);
 }
+
+/* ── Onboarding: theme-aware card, permissions and actions ──── */
+
+.onboarding-panel {
+  background: #16171a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #f4f5f7;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.onboarding-eyebrow {
+  color: var(--accent);
+  letter-spacing: 0.04em;
+  text-transform: none;
+  font: 600 10.5px/1 var(--sans);
+}
+.onboarding-head h2 {
+  color: #f4f5f7;
+}
+.onboarding-sub {
+  color: #b4b9c4;
+}
+.permission-card {
+  background: #1d1f24;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.permission-card:has(.permission-status.granted) {
+  border-color: rgba(62, 207, 142, 0.45);
+  background: rgba(62, 207, 142, 0.08);
+}
+.permission-glyph {
+  background: #24262c;
+  border-color: rgba(255, 255, 255, 0.12);
+  color: var(--accent);
+}
+.permission-title {
+  color: #f4f5f7;
+}
+.permission-status.pending {
+  color: #a0a6b4;
+}
+.permission-status.granted {
+  color: #3ecf8e;
+}
+.permission-description {
+  color: #a7adba;
+}
+.onboarding-skip {
+  color: #a0a6b4;
+}
+.onboarding-skip:hover {
+  color: #f4f5f7;
+}
+
+html[data-theme="light"] .onboarding-overlay {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(0, 122, 255, 0.06), transparent 60%),
+    rgba(24, 24, 27, 0.3);
+}
+html[data-theme="light"] .onboarding-glow {
+  background: radial-gradient(closest-side, rgba(0, 122, 255, 0.1), transparent);
+}
+html[data-theme="light"] .onboarding-panel {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  color: #18181b;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.05);
+}
+html[data-theme="light"] .onboarding-head h2 {
+  color: #18181b;
+}
+html[data-theme="light"] .onboarding-sub {
+  color: #52525b;
+}
+html[data-theme="light"] .permission-card {
+  background: #f7f5f1;
+  border-color: rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .permission-card:has(.permission-status.granted) {
+  border-color: rgba(21, 128, 61, 0.28);
+  background: rgba(21, 128, 61, 0.07);
+}
+html[data-theme="light"] .permission-glyph {
+  background: #f3f1ec;
+  border-color: rgba(0, 0, 0, 0.08);
+  color: var(--accent);
+}
+html[data-theme="light"] .permission-title {
+  color: #18181b;
+}
+html[data-theme="light"] .permission-status.pending {
+  color: #71717a;
+}
+html[data-theme="light"] .permission-status.granted {
+  color: #15803d;
+}
+html[data-theme="light"] .permission-description {
+  color: #52525b;
+}
+html[data-theme="light"] .onboarding-skip {
+  color: #52525b;
+}
+html[data-theme="light"] .onboarding-skip:hover {
+  color: #18181b;
+}
+
+/* ── Light theme refinement: crisp Apple Notes / Linear Light ── */
+
+html[data-theme="light"],
+html[data-theme="light"] body,
+html[data-theme="light"] .app-card {
+  background: #fcfbf9;
+  box-shadow: none;
+}
+html[data-theme="light"] .editor {
+  background: #fcfbf9;
+  color: #18181b;
+}
+html[data-theme="light"] .statusbar {
+  background: #f3f1ec;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .footerbar {
+  background: #f3f1ec;
+  border-top: 1px solid rgba(0, 0, 0, 0.08);
+  color: #52525b;
+}
+html[data-theme="light"] .tab {
+  color: #52525b;
+}
+html[data-theme="light"] .tab:hover {
+  background: rgba(0, 0, 0, 0.045);
+  color: #18181b;
+}
+html[data-theme="light"] .tab.active {
+  background: transparent;
+  color: #18181b;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+html[data-theme="light"] .tab-close,
+html[data-theme="light"] .tab-add {
+  color: #52525b;
+}
+html[data-theme="light"] .hints kbd {
+  color: #3f3f46;
+}
+html[data-theme="light"] .hints .sep,
+html[data-theme="light"] .footer-right {
+  color: #52525b;
+}
+html[data-theme="light"] .note-count,
+html[data-theme="light"] .save-indicator,
+html[data-theme="light"] .save-indicator.saved {
+  color: #52525b;
+}
+html[data-theme="light"] .brand-button {
+  border-color: rgba(0, 0, 0, 0.12);
+  background: linear-gradient(180deg, #ffffff, #f4f1eb);
+  color: #18181b;
+}
+html[data-theme="light"] .brand-button.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+html[data-theme="light"] .nori-menu,
+html[data-theme="light"] .v2-search {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.05);
+}
+html[data-theme="light"] .nori-menu-item {
+  color: #18181b;
+}
+html[data-theme="light"] .nori-menu-item:hover,
+html[data-theme="light"] .nori-menu-item:focus-visible {
+  background: rgba(0, 0, 0, 0.055);
+}
+html[data-theme="light"] .nori-menu-icon {
+  color: #3f3f46;
+}
+html[data-theme="light"] .nori-menu-shortcut {
+  color: #71717a;
+}
+html[data-theme="light"] .nori-menu-sep {
+  background: rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .v2-search-input {
+  color: #18181b;
+}
+html[data-theme="light"] .v2-search-input::placeholder {
+  color: #71717a;
+}
+html[data-theme="light"] .v2-search-count,
+html[data-theme="light"] .v2-search-nav {
+  color: #52525b;
+}
+html[data-theme="light"] .v2-search-nav:hover {
+  background: rgba(0, 0, 0, 0.055);
+  color: #18181b;
+}
+
+html[data-theme="light"] .settings-panel {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.05);
+}
+html[data-theme="light"] .settings-tabs {
+  background: #ffffff;
+  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .settings-tab {
+  color: #52525b;
+}
+html[data-theme="light"] .settings-tab:hover {
+  color: #18181b;
+}
+html[data-theme="light"] .settings-tab.active {
+  color: var(--accent);
+}
+html[data-theme="light"] .overlay-head h2 {
+  color: #18181b;
+}
+html[data-theme="light"] .overlay-head p,
+html[data-theme="light"] .settings-hint,
+html[data-theme="light"] .hotkey-description,
+html[data-theme="light"] .notes-path {
+  color: #52525b;
+}
+html[data-theme="light"] .section-label {
+  color: #3f3f46;
+}
+html[data-theme="light"] .section-label span {
+  color: #71717a;
+}
+html[data-theme="light"] .settings-section {
+  border-bottom-color: rgba(0, 0, 0, 0.07);
+}
+html[data-theme="light"] .settings-footer {
+  background: #f3f1ec;
+  border-top-color: rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .hotkey-action {
+  color: #18181b;
+}
+html[data-theme="light"] .hotkey-recorder {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #18181b;
+}
+html[data-theme="light"] .hotkey-recorder:hover {
+  background: #f7f5f1;
+  border-color: rgba(0, 0, 0, 0.22);
+}
+html[data-theme="light"] .segmented {
+  background: #eae7e0;
+  border-color: rgba(0, 0, 0, 0.08);
+}
+html[data-theme="light"] .segmented button {
+  color: #52525b;
+}
+html[data-theme="light"] .segmented button:hover {
+  color: #18181b;
+}
+html[data-theme="light"] .segmented button.active {
+  background: var(--accent);
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+html[data-theme="light"] .button {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #18181b;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+}
+html[data-theme="light"] .button:hover {
+  background: #f7f5f1;
+  border-color: rgba(0, 0, 0, 0.2);
+  color: #18181b;
+}
+html[data-theme="light"] .button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+html[data-theme="light"] .button.primary:hover {
+  background: var(--accent);
+  border-color: transparent;
+  color: #ffffff;
+}
+html[data-theme="light"] .button.subtle {
+  background: #f3f1ec;
+  border-color: rgba(0, 0, 0, 0.1);
+  color: #18181b;
+}
+html[data-theme="light"] .button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #52525b;
+  box-shadow: none;
+}
+html[data-theme="light"] .button.ghost:hover {
+  background: rgba(0, 0, 0, 0.055);
+  color: #18181b;
+}
+html[data-theme="light"] .button:disabled {
+  opacity: 0.55;
+}
+
+html[data-theme="light"] .palette,
+html[data-theme="light"] .qr-panel,
+html[data-theme="light"] .confirm-panel {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  color: #18181b;
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.05);
+}
+html[data-theme="light"] .context-menu {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.05);
+}
+html[data-theme="light"] .all-notes {
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+}
+
+html[data-theme="light"] .sketch-card {
+  --sketch-mono: #18181b;
+  --sketch-accent: #007aff;
+  --sketch-card-bg: #ffffff;
+  --sketch-card-border: rgba(0, 0, 0, 0.1);
+  --sketch-card-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 8px rgba(0, 0, 0, 0.05);
+  background: #ffffff;
+  border-color: rgba(0, 0, 0, 0.1);
+}
+html[data-theme="light"] .sketch-card .editor-image-action {
+  background: #f3f1ec;
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #3f3f46;
+}
+
 
 

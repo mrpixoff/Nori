@@ -4,7 +4,7 @@ import { t } from "./i18n";
 import { createOverlay, showToast } from "./overlay";
 import type { PermissionKind, PermissionStatus } from "./types";
 
-const MIC_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#5E6AD2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>`;
+const MIC_ICON = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M8.5 21h7"/></svg>`;
 
 interface Card {
   kind: PermissionKind;
