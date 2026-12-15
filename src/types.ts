@@ -31,11 +31,17 @@ export type Accent = "blue" | "indigo" | "emerald" | "amber" | "coral";
 
 export type FontFamily = "system" | "serif" | "mono";
 
+export type DarkShade = "graphite" | "midnight" | "warm_charcoal" | "black";
+
+export type LightShade = "paper" | "white" | "sage" | "mist";
+
 export interface Appearance {
   theme: ThemePref;
   accent: Accent;
   font_family: FontFamily;
   editor_font_size: number;
+  dark_shade: DarkShade;
+  light_shade: LightShade;
 }
 
 export interface ConfigView extends Appearance {

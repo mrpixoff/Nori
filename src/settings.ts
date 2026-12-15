@@ -10,8 +10,10 @@ import type {
   ActionKey,
   Appearance,
   CloseButtonMode,
+  DarkShade,
   FontFamily,
   HotkeyView,
+  LightShade,
   ThemePref,
 } from "./types";
 
@@ -38,6 +40,8 @@ const DEFAULT_APPEARANCE: Appearance = {
   accent: "blue",
   font_family: "system",
   editor_font_size: 16,
+  dark_shade: "graphite",
+  light_shade: "paper",
 };
 
 const ACCENTS: Array<{ id: Accent; labelKey: MessageKey }> = [
@@ -58,6 +62,20 @@ const THEMES: Array<{ id: ThemePref; labelKey: MessageKey }> = [
   { id: "system", labelKey: "themeSystem" },
   { id: "light", labelKey: "themeLight" },
   { id: "dark", labelKey: "themeDark" },
+];
+
+const DARK_SHADES: Array<{ id: DarkShade; labelKey: MessageKey; color: string }> = [
+  { id: "graphite", labelKey: "darkShadeGraphite", color: "#141518" },
+  { id: "midnight", labelKey: "darkShadeMidnight", color: "#11151E" },
+  { id: "warm_charcoal", labelKey: "darkShadeWarm", color: "#181615" },
+  { id: "black", labelKey: "darkShadeBlack", color: "#0A0A0C" },
+];
+
+const LIGHT_SHADES: Array<{ id: LightShade; labelKey: MessageKey; color: string }> = [
+  { id: "paper", labelKey: "lightShadePaper", color: "#FCFBF9" },
+  { id: "white", labelKey: "lightShadeWhite", color: "#FFFFFF" },
+  { id: "sage", labelKey: "lightShadeSage", color: "#F4F7F4" },
+  { id: "mist", labelKey: "lightShadeMist", color: "#F4F6F9" },
 ];
 
 let overlayEl: HTMLElement | null = null;
@@ -126,6 +144,8 @@ export function openSettings(): void {
     accent: boot.config.accent ?? "blue",
     font_family: boot.config.font_family ?? "system",
     editor_font_size: boot.config.editor_font_size ?? 16,
+    dark_shade: boot.config.dark_shade ?? "graphite",
+    light_shade: boot.config.light_shade ?? "paper",
   };
   let appearance: Appearance = { ...initialAppearance };
   let saved = false;
@@ -200,6 +220,30 @@ export function openSettings(): void {
               ${ACCENTS.map(
                 (item) =>
                   `<button type="button" class="accent-swatch accent-${item.id}" data-accent="${item.id}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
+              ).join("")}
+            </div>
+          </div>
+          <div class="tray-row appearance-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("darkShadeLabel")}</span>
+              <span class="hotkey-description">${t("darkShadeHint")}</span>
+            </div>
+            <div class="shade-picker" id="dark-shade" role="group" aria-label="${t("darkShadeLabel")}">
+              ${DARK_SHADES.map(
+                (item) =>
+                  `<button type="button" class="shade-swatch" data-dark-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
+              ).join("")}
+            </div>
+          </div>
+          <div class="tray-row appearance-row">
+            <div class="hotkey-label">
+              <span class="hotkey-action">${t("lightShadeLabel")}</span>
+              <span class="hotkey-description">${t("lightShadeHint")}</span>
+            </div>
+            <div class="shade-picker" id="light-shade" role="group" aria-label="${t("lightShadeLabel")}">
+              ${LIGHT_SHADES.map(
+                (item) =>
+                  `<button type="button" class="shade-swatch light" data-light-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
               ).join("")}
             </div>
           </div>
@@ -346,6 +390,8 @@ export function openSettings(): void {
     const autoDeleteEl = panel.querySelector<HTMLElement>("#auto-delete")!;
     const themeEl = panel.querySelector<HTMLElement>("#theme")!;
     const accentEl = panel.querySelector<HTMLElement>("#accent")!;
+    const darkShadeEl = panel.querySelector<HTMLElement>("#dark-shade")!;
+    const lightShadeEl = panel.querySelector<HTMLElement>("#light-shade")!;
     const fontFamilyEl = panel.querySelector<HTMLElement>("#font-family")!;
     const saveButton = panel.querySelector<HTMLButtonElement>("#save-settings")!;
     const tabIndicator = panel.querySelector<HTMLElement>("#settings-tab-indicator")!;
@@ -405,6 +451,20 @@ export function openSettings(): void {
         button.setAttribute("aria-pressed", String(active));
       }
       for (const button of Array.from(
+        darkShadeEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        const active = button.dataset.darkShade === appearance.dark_shade;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      for (const button of Array.from(
+        lightShadeEl.querySelectorAll<HTMLButtonElement>("button"),
+      )) {
+        const active = button.dataset.lightShade === appearance.light_shade;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      for (const button of Array.from(
         fontFamilyEl.querySelectorAll<HTMLButtonElement>("button"),
       )) {
         const active = button.dataset.fontFamily === appearance.font_family;
@@ -450,6 +510,38 @@ export function openSettings(): void {
           appearance.accent = accent;
           previewAppearance();
         }
+      });
+    }
+
+    for (const button of Array.from(
+      darkShadeEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
+      button.addEventListener("click", () => {
+        const shade = button.dataset.darkShade;
+        if (
+          shade === "midnight" ||
+          shade === "warm_charcoal" ||
+          shade === "black"
+        ) {
+          appearance.dark_shade = shade;
+        } else {
+          appearance.dark_shade = "graphite";
+        }
+        previewAppearance();
+      });
+    }
+
+    for (const button of Array.from(
+      lightShadeEl.querySelectorAll<HTMLButtonElement>("button"),
+    )) {
+      button.addEventListener("click", () => {
+        const shade = button.dataset.lightShade;
+        if (shade === "white" || shade === "sage" || shade === "mist") {
+          appearance.light_shade = shade;
+        } else {
+          appearance.light_shade = "paper";
+        }
+        previewAppearance();
       });
     }
 
@@ -763,6 +855,8 @@ export function openSettings(): void {
           accent: appearance.accent,
           font_family: appearance.font_family,
           editor_font_size: appearance.editor_font_size,
+          dark_shade: appearance.dark_shade,
+          light_shade: appearance.light_shade,
         });
         saved = true;
         window.__nori.setConfig(config);

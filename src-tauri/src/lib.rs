@@ -11,7 +11,10 @@ mod qr;
 mod transcribe;
 mod tray;
 
-use config::{Accent, Action, CloseButtonMode, FontFamily, Hotkeys, Language, NoriConfig, Theme, TrayMode};
+use config::{
+    Accent, Action, CloseButtonMode, DarkShade, FontFamily, Hotkeys, Language, LightShade,
+    NoriConfig, Theme, TrayMode,
+};
 use hotkeys::HotkeyService;
 use notes::{NoteMeta, NotesStore, SaveResult};
 use serde::{Deserialize, Serialize};
@@ -53,6 +56,8 @@ pub struct ConfigView {
     pub accent: Accent,
     pub font_family: FontFamily,
     pub editor_font_size: u8,
+    pub dark_shade: DarkShade,
+    pub light_shade: LightShade,
 }
 
 #[derive(Debug, Serialize)]
@@ -109,6 +114,8 @@ pub struct SettingsUpdate {
     pub accent: Option<Accent>,
     pub font_family: Option<FontFamily>,
     pub editor_font_size: Option<u8>,
+    pub dark_shade: Option<DarkShade>,
+    pub light_shade: Option<LightShade>,
 }
 
 fn config_view(config: &NoriConfig) -> ConfigView {
@@ -138,6 +145,8 @@ fn config_view(config: &NoriConfig) -> ConfigView {
         accent: config.accent,
         font_family: config.font_family,
         editor_font_size: config.editor_font_size,
+        dark_shade: config.dark_shade,
+        light_shade: config.light_shade,
     }
 }
 
@@ -430,6 +439,12 @@ fn update_settings(
     }
     if let Some(size) = update.editor_font_size {
         config.editor_font_size = size;
+    }
+    if let Some(shade) = update.dark_shade {
+        config.dark_shade = shade;
+    }
+    if let Some(shade) = update.light_shade {
+        config.light_shade = shade;
     }
     config.normalize();
 

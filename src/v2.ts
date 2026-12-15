@@ -12,28 +12,30 @@ export interface V2Options {
 }
 
 function icon(paths: string): string {
-  return `<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  return `<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 }
 
 const ICONS = {
   newSheet: icon(
-    '<path d="M3.5 2.2h6l3 3v8.6h-9z"/><path d="M9.5 2.2v3h3"/><path d="M8 7.6v4M6 9.6h4"/>',
+    '<path d="M3.4 1.9h5.8l3.4 3.4v8.2a.6.6 0 0 1-.6.6H3.4a.6.6 0 0 1-.6-.6V2.5a.6.6 0 0 1 .6-.6Z"/><path d="M9.2 1.9v3.4h3.4"/><path d="M8 7.6v4.2M5.9 9.7h4.2"/>',
   ),
   open: icon(
-    '<path d="M2 4.2A1.2 1.2 0 0 1 3.2 3h2.9l1.4 1.6h5.3A1.2 1.2 0 0 1 14 5.8v5.4a1.2 1.2 0 0 1-1.2 1.2H3.2A1.2 1.2 0 0 1 2 11.2z"/><path d="M2.4 7h11.2"/>',
+    '<path d="M1.9 4.5c0-.7.5-1.2 1.2-1.2h2.7l1.4 1.6h5.9c.7 0 1.2.5 1.2 1.2v5.4c0 .7-.5 1.2-1.2 1.2H3.1c-.7 0-1.2-.5-1.2-1.2Z"/><path d="M2.2 7.2h11.8"/>',
   ),
   saveAs: icon(
-    '<path d="M8 2.4v7.4M5.2 7.2 8 10l2.8-2.8"/><path d="M2.8 11.2v1.4a1 1 0 0 0 1 1h8.4a1 1 0 0 0 1-1v-1.4"/>',
+    '<path d="M8 2.3v7.2"/><path d="m5 6.8 3 2.9 3-2.9"/><path d="M2.8 10.8v1.8c0 .6.5 1.1 1.1 1.1h8.2c.6 0 1.1-.5 1.1-1.1v-1.8"/>',
   ),
   pen: icon(
-    '<path d="M10.9 2.6 13.4 5.1 5.6 12.9 2.5 13.5l.6-3.1z"/><path d="M9.4 4.1 11.9 6.6"/>',
+    '<path d="m10.6 2.3 3.1 3.1-8.1 8.1-3.7.7.7-3.7Z"/><path d="m9 4 3 3"/><path d="m4.4 12.8 2.8-2.8"/>',
   ),
-  search: icon('<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3 3"/>'),
+  search: icon(
+    '<circle cx="6.9" cy="6.9" r="4.3"/><path d="m10.1 10.1 3.2 3.2"/>',
+  ),
   settings: icon(
-    '<circle cx="8" cy="8" r="2.2"/><path d="M8 1.9v1.6M8 12.5v1.6M1.9 8h1.6M12.5 8h1.6M3.7 3.7l1.1 1.1M11.2 11.2l1.1 1.1M12.3 3.7l-1.1 1.1M4.8 11.2l-1.1 1.1"/>',
+    '<circle cx="8" cy="8" r="2.3"/><path d="M8 1.7v1.8M8 12.5v1.8M1.7 8h1.8M12.5 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/>',
   ),
-  prev: icon('<path d="m9.8 4.2-3.6 3.8 3.6 3.8"/>'),
-  next: icon('<path d="m6.2 4.2 3.6 3.8-3.6 3.8"/>'),
+  prev: icon('<path d="m9.9 3.9-4 4.1 4 4.1"/>'),
+  next: icon('<path d="m6.1 3.9 4 4.1-4 4.1"/>'),
   close: icon('<path d="m4.2 4.2 7.6 7.6M11.8 4.2l-7.6 7.6"/>'),
 };
 

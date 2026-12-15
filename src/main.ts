@@ -16,6 +16,7 @@ import {
 import { Editor } from "./editor";
 import type { CalcLine } from "./types";
 import { V2Chrome } from "./v2";
+import { FormatToolbar } from "./format-toolbar";
 import { applyAppearance } from "./appearance";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
@@ -143,6 +144,8 @@ const editor = new Editor(editorRoot, {
     void deleteImageReference(rel);
   },
 });
+
+new FormatToolbar(editor);
 
 chrome = new V2Chrome({
   editor,
@@ -285,6 +288,124 @@ function scrollActiveTabIntoView(): void {
   active?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
+interface TabDragState {
+  tab: HTMLElement;
+  name: string;
+  index: number;
+  startX: number;
+  startY: number;
+  pointerId: number;
+  started: boolean;
+  width: number;
+  target: number;
+  rects: Array<{ left: number; width: number }>;
+}
+
+let tabDrag: TabDragState | null = null;
+let suppressTabClickUntil = 0;
+
+function tabElements(): HTMLElement[] {
+  return Array.from(tabStrip.querySelectorAll<HTMLElement>(".tab"));
+}
+
+function startTabDrag(event: PointerEvent, tab: HTMLElement, name: string): void {
+  if (event.button !== 0) return;
+  if ((event.target as HTMLElement).closest(".tab-close")) return;
+  const index = openTabs.indexOf(name);
+  if (index === -1) return;
+  const rects = tabElements().map((element) => {
+    const rect = element.getBoundingClientRect();
+    return { left: rect.left, width: rect.width };
+  });
+  tabDrag = {
+    tab,
+    name,
+    index,
+    startX: event.clientX,
+    startY: event.clientY,
+    pointerId: event.pointerId,
+    started: false,
+    width: rects[index]?.width ?? tab.offsetWidth,
+    target: index,
+    rects,
+  };
+  tab.setPointerCapture(event.pointerId);
+  tab.addEventListener("pointermove", handleTabDrag);
+  tab.addEventListener("pointerup", endTabDrag);
+  tab.addEventListener("pointercancel", endTabDrag);
+}
+
+function handleTabDrag(event: PointerEvent): void {
+  const drag = tabDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  const dx = event.clientX - drag.startX;
+  const dy = event.clientY - drag.startY;
+  if (!drag.started) {
+    if (Math.hypot(dx, dy) < 5) return;
+    drag.started = true;
+    drag.tab.classList.add("dragging");
+    tabStrip.classList.add("tab-dragging");
+  }
+  event.preventDefault();
+  drag.tab.style.transform = `translateX(${dx}px)`;
+
+  let target = drag.index;
+  const tabs = tabElements();
+  for (let index = 0; index < tabs.length; index += 1) {
+    if (index === drag.index) continue;
+    const rect = drag.rects[index];
+    if (!rect) continue;
+    const center = rect.left + rect.width / 2;
+    if (index < drag.index && event.clientX < center) {
+      target = Math.min(target, index);
+    } else if (index > drag.index && event.clientX > center) {
+      target = Math.max(target, index);
+    }
+  }
+  drag.target = target;
+
+  const shift = drag.width + 1;
+  for (let index = 0; index < tabs.length; index += 1) {
+    if (index === drag.index) continue;
+    let offset = 0;
+    if (drag.index < target && index > drag.index && index <= target) {
+      offset = -shift;
+    } else if (target < drag.index && index >= target && index < drag.index) {
+      offset = shift;
+    }
+    tabs[index].style.transform = offset ? `translateX(${offset}px)` : "";
+  }
+}
+
+function endTabDrag(event: PointerEvent): void {
+  const drag = tabDrag;
+  if (!drag || event.pointerId !== drag.pointerId) return;
+  tabDrag = null;
+  drag.tab.removeEventListener("pointermove", handleTabDrag);
+  drag.tab.removeEventListener("pointerup", endTabDrag);
+  drag.tab.removeEventListener("pointercancel", endTabDrag);
+  try {
+    drag.tab.releasePointerCapture(event.pointerId);
+  } catch {
+    // The pointer may already be released after cancel.
+  }
+  drag.tab.classList.remove("dragging");
+  tabStrip.classList.remove("tab-dragging");
+  for (const element of tabElements()) {
+    element.style.transform = "";
+  }
+  if (!drag.started) return;
+
+  suppressTabClickUntil = Date.now() + 260;
+  const from = openTabs.indexOf(drag.name);
+  if (from === -1 || drag.target === from) return;
+  const [moved] = openTabs.splice(from, 1);
+  if (!moved) return;
+  openTabs.splice(Math.min(drag.target, openTabs.length), 0, moved);
+  persistTabs();
+  renderTabs();
+}
+
 function buildTab(name: string): HTMLDivElement {
   const tab = document.createElement("div");
   tab.className = `tab${name === activeName ? " active" : ""}${
@@ -318,7 +439,15 @@ function buildTab(name: string): HTMLDivElement {
   });
 
   let clickTimer: number | undefined;
+  tab.addEventListener("pointerdown", (event) => {
+    startTabDrag(event, tab, name);
+  });
   tab.addEventListener("click", (event) => {
+    if (Date.now() < suppressTabClickUntil) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (event.detail > 1) return;
     if (clickTimer) window.clearTimeout(clickTimer);
     clickTimer = window.setTimeout(() => {

@@ -148,6 +148,129 @@ export class Editor {
     return range.toString();
   }
 
+  /** Absolute [start, end) offsets of the current non-collapsed selection. */
+  selectionOffsets(): { start: number; end: number } | null {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+    const range = selection.getRangeAt(0);
+    if (!this.textarea.contains(range.startContainer)) return null;
+    if (!this.textarea.contains(range.endContainer)) return null;
+    const start = this.infoFromPoint(range.startContainer, range.startOffset);
+    const end = this.infoFromPoint(range.endContainer, range.endOffset);
+    if (!start || !end) return null;
+    const a = this.caretToOffset(start);
+    const b = this.caretToOffset(end);
+    return a <= b ? { start: a, end: b } : { start: b, end: a };
+  }
+
+  /** Toggle a Markdown/HTML wrapper around the current selection. */
+  formatInline(kind: "bold" | "italic" | "underline" | "strike" | "code"): void {
+    const wrappers: Record<string, [string, string]> = {
+      bold: ["**", "**"],
+      italic: ["*", "*"],
+      underline: ["<u>", "</u>"],
+      strike: ["~~", "~~"],
+      code: ["`", "`"],
+    };
+    const [prefix, suffix] = wrappers[kind];
+    this.wrapSelection(prefix, suffix);
+  }
+
+  /** Wrap the selection in a persistent color span or highlighter mark. */
+  formatColor(color: string, highlight: boolean): void {
+    const open = highlight
+      ? `<mark style="background-color:${color}">`
+      : `<span style="color:${color}">`;
+    const close = highlight ? "</mark>" : "</span>";
+    this.wrapSelection(open, close);
+  }
+
+  private wrapSelection(prefix: string, suffix: string): void {
+    const range = this.selectionOffsets();
+    if (!range) return;
+    const { start, end } = range;
+    const selected = this.model.slice(start, end);
+    if (!selected) return;
+    const before = this.model.slice(0, start);
+    const after = this.model.slice(end);
+
+    let next: string;
+    let nextStart: number;
+    let nextEnd: number;
+
+    if (
+      selected.startsWith(prefix) &&
+      selected.endsWith(suffix) &&
+      selected.length >= prefix.length + suffix.length
+    ) {
+      const inner = selected.slice(prefix.length, selected.length - suffix.length);
+      next = before + inner + after;
+      nextStart = start;
+      nextEnd = start + inner.length;
+    } else if (before.endsWith(prefix) && after.startsWith(suffix)) {
+      next =
+        before.slice(0, before.length - prefix.length) +
+        selected +
+        after.slice(suffix.length);
+      nextStart = start - prefix.length;
+      nextEnd = nextStart + selected.length;
+    } else {
+      next = before + prefix + selected + suffix + after;
+      nextStart = start + prefix.length;
+      nextEnd = nextStart + selected.length;
+    }
+
+    this.applyFormattedModel(next, nextStart, nextEnd);
+  }
+
+  private applyFormattedModel(next: string, start: number, end: number): void {
+    if (next === this.model) return;
+    this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+    this.model = next;
+    this.editingSketchLine = null;
+    this.revealedLine = null;
+    this.render(null, null);
+    this.selectOffsets(start, end);
+    this.options.onInput(this.model);
+    this.updateCursorLine();
+  }
+
+  private selectOffsets(start: number, end: number): void {
+    const from = this.locateOffset(start);
+    const to = this.locateOffset(end);
+    const selection = window.getSelection();
+    if (!from || !to || !selection) return;
+    const range = document.createRange();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const info = this.infoFromPoint(from.node, from.offset);
+    if (info) this.lastCaret = info;
+  }
+
+  private locateOffset(offset: number): { node: Node; offset: number } | null {
+    const info = this.infoFromOffset(offset);
+    const line = this.textarea.children[info.line] as HTMLElement | undefined;
+    if (!line) return null;
+    if (
+      line.classList.contains("editor-line-image") ||
+      line.classList.contains("editor-line-sketch")
+    ) {
+      return { node: line, offset: 0 };
+    }
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let remaining = info.offset;
+    let node = walker.nextNode();
+    while (node) {
+      const length = node.textContent?.length ?? 0;
+      if (remaining <= length) return { node, offset: remaining };
+      remaining -= length;
+      node = walker.nextNode();
+    }
+    return { node: line, offset: line.childNodes.length };
+  }
+
   currentLine(): { index: number; text: string } {
     const info = this.getSelectionInfo() ?? this.lastCaret;
     const lines = this.model.split("\n");
@@ -346,6 +469,14 @@ export class Editor {
   private handleKeydown(event: KeyboardEvent): void {
     if (event.isComposing) return;
     const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.shiftKey && !event.altKey) {
+      const key = event.key.toLowerCase();
+      if (key === "b" || key === "i" || key === "u") {
+        event.preventDefault();
+        this.formatInline(key === "b" ? "bold" : key === "i" ? "italic" : "underline");
+        return;
+      }
+    }
     if (mod && event.key.toLowerCase() === "z") {
       event.preventDefault();
       if (event.shiftKey) this.redo();

@@ -13,7 +13,7 @@ pub const MAX_GHOST_OPACITY: f64 = 0.95;
 pub const DEFAULT_WHISPER_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 pub const SMALL_WHISPER_MODEL: &str = "ggml-small.bin";
 pub const LEGACY_WHISPER_MODEL: &str = "ggml-base.bin";
-pub const CONFIG_VERSION: u32 = 7;
+pub const CONFIG_VERSION: u32 = 8;
 pub const AUTO_DELETE_CHOICES: [u32; 4] = [0, 7, 14, 30];
 
 /// Appearance preference persisted in config.json.
@@ -58,6 +58,38 @@ pub enum FontFamily {
 impl Default for FontFamily {
     fn default() -> Self {
         Self::System
+    }
+}
+
+/// Paper shade used by the dark theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DarkShade {
+    Graphite,
+    Midnight,
+    WarmCharcoal,
+    Black,
+}
+
+impl Default for DarkShade {
+    fn default() -> Self {
+        Self::Graphite
+    }
+}
+
+/// Paper shade used by the light theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LightShade {
+    Paper,
+    White,
+    Sage,
+    Mist,
+}
+
+impl Default for LightShade {
+    fn default() -> Self {
+        Self::Paper
     }
 }
 
@@ -301,6 +333,10 @@ pub struct NoriConfig {
     pub font_family: FontFamily,
     /// Editor font size in CSS pixels (14–18).
     pub editor_font_size: u8,
+    /// Paper shade for the dark theme.
+    pub dark_shade: DarkShade,
+    /// Paper shade for the light theme.
+    pub light_shade: LightShade,
 }
 
 impl Default for NoriConfig {
@@ -323,6 +359,8 @@ impl Default for NoriConfig {
             accent: Accent::default(),
             font_family: FontFamily::default(),
             editor_font_size: DEFAULT_EDITOR_FONT_SIZE,
+            dark_shade: DarkShade::default(),
+            light_shade: LightShade::default(),
         }
     }
 }
@@ -550,6 +588,31 @@ mod tests {
         custom.version = 1;
         custom.normalize();
         assert_eq!(custom.whisper_model, "ggml-medium.bin");
+    }
+
+    #[test]
+    fn paper_shades_round_trip_and_default_when_missing() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let mut config = NoriConfig::default();
+        assert_eq!(config.dark_shade, DarkShade::Graphite);
+        assert_eq!(config.light_shade, LightShade::Paper);
+        config.dark_shade = DarkShade::WarmCharcoal;
+        config.light_shade = LightShade::Sage;
+        config.save_to(&path).unwrap();
+
+        let loaded = NoriConfig::load_from(&path).unwrap();
+        assert_eq!(loaded.dark_shade, DarkShade::WarmCharcoal);
+        assert_eq!(loaded.light_shade, LightShade::Sage);
+
+        let raw = fs::read_to_string(&path).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        value.as_object_mut().unwrap().remove("dark_shade");
+        value.as_object_mut().unwrap().remove("light_shade");
+        fs::write(&path, value.to_string()).unwrap();
+        let upgraded = NoriConfig::load_from(&path).unwrap();
+        assert_eq!(upgraded.dark_shade, DarkShade::Graphite);
+        assert_eq!(upgraded.light_shade, LightShade::Paper);
     }
 
     #[test]

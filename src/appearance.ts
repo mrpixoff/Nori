@@ -31,6 +31,18 @@ function readCache(): Appearance | null {
         typeof parsed.editor_font_size === "number"
           ? Math.min(18, Math.max(14, Math.round(parsed.editor_font_size)))
           : 16,
+      dark_shade:
+        parsed.dark_shade === "midnight" ||
+        parsed.dark_shade === "warm_charcoal" ||
+        parsed.dark_shade === "black"
+          ? parsed.dark_shade
+          : "graphite",
+      light_shade:
+        parsed.light_shade === "white" ||
+        parsed.light_shade === "sage" ||
+        parsed.light_shade === "mist"
+          ? parsed.light_shade
+          : "paper",
     };
   } catch {
     return null;
@@ -43,6 +55,8 @@ export function applyAppearance(appearance: Appearance): void {
   root.dataset.theme = resolved;
   root.dataset.accent = appearance.accent;
   root.dataset.font = appearance.font_family;
+  root.dataset.shade =
+    resolved === "dark" ? appearance.dark_shade : appearance.light_shade;
   const size = Math.min(18, Math.max(14, Math.round(appearance.editor_font_size)));
   root.style.setProperty("--editor-font-size", `${size}px`);
   root.style.colorScheme = resolved;

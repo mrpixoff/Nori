@@ -3890,11 +3890,11 @@ html[data-theme="light"] .onboarding-skip:hover {
 html[data-theme="light"],
 html[data-theme="light"] body,
 html[data-theme="light"] .app-card {
-  background: #fcfbf9;
+  background: var(--bg);
   box-shadow: none;
 }
 html[data-theme="light"] .editor {
-  background: #fcfbf9;
+  background: var(--bg);
   color: #18181b;
 }
 html[data-theme="light"] .statusbar {
@@ -4136,3 +4136,290 @@ html[data-theme="light"] .sketch-card .editor-image-action {
 
 
 
+
+
+/* ── Paper shades ────────────────────────────────────────────── */
+
+html[data-theme="dark"][data-shade="graphite"] {
+  --bg: #141518;
+  --surface: #1b1d22;
+  --surface-2: #22252b;
+  --border: #2a2e36;
+  --border-soft: #22252b;
+}
+html[data-theme="dark"][data-shade="midnight"] {
+  --bg: #11151e;
+  --surface: #181d29;
+  --surface-2: #202635;
+  --border: #2b3345;
+  --border-soft: #222938;
+}
+html[data-theme="dark"][data-shade="warm_charcoal"] {
+  --bg: #181615;
+  --surface: #211e1b;
+  --surface-2: #2a2622;
+  --border: #38322b;
+  --border-soft: #2c2722;
+}
+html[data-theme="dark"][data-shade="black"] {
+  --bg: #0a0a0c;
+  --surface: #141416;
+  --surface-2: #1c1c20;
+  --border: #2a2a30;
+  --border-soft: #202024;
+}
+
+html[data-theme="light"][data-shade="paper"] {
+  --bg: #fcfbf9;
+  --surface: #f3f1ec;
+  --surface-2: #eae7e0;
+  --border: rgba(0, 0, 0, 0.12);
+  --border-soft: rgba(0, 0, 0, 0.08);
+  --field-bg: #f7f5f1;
+}
+html[data-theme="light"][data-shade="white"] {
+  --bg: #ffffff;
+  --surface: #f5f5f4;
+  --surface-2: #ececeb;
+  --border: rgba(0, 0, 0, 0.12);
+  --border-soft: rgba(0, 0, 0, 0.08);
+  --field-bg: #fafafa;
+}
+html[data-theme="light"][data-shade="sage"] {
+  --bg: #f4f7f4;
+  --surface: #ebf0ea;
+  --surface-2: #e1e7df;
+  --border: rgba(30, 60, 38, 0.14);
+  --border-soft: rgba(30, 60, 38, 0.09);
+  --field-bg: #f8faf7;
+}
+html[data-theme="light"][data-shade="mist"] {
+  --bg: #f4f6f9;
+  --surface: #edf0f4;
+  --surface-2: #e2e7ee;
+  --border: rgba(20, 36, 58, 0.13);
+  --border-soft: rgba(20, 36, 58, 0.08);
+  --field-bg: #f8f9fb;
+}
+
+/* ── Paper shade picker ──────────────────────────────────────── */
+
+.shade-picker {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.shade-swatch {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 140ms ease,
+    transform 80ms ease;
+}
+.shade-swatch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  background: var(--swatch);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.shade-swatch.light span {
+  box-shadow:
+    inset 0 0 0 1px rgba(0, 0, 0, 0.12),
+    0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.shade-swatch:hover {
+  border-color: var(--border);
+}
+.shade-swatch:active {
+  transform: scale(0.95);
+}
+.shade-swatch.active {
+  border-color: var(--accent);
+}
+
+
+/* ── Selection formatting toolbar ────────────────────────────── */
+
+.format-toolbar {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border: 1px solid var(--menu-border);
+  border-radius: 12px;
+  background: var(--menu-bg);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.26),
+    0 2px 6px rgba(0, 0, 0, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  transform-origin: bottom center;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 8px)) scale(0.94);
+  transition:
+    opacity 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 180ms;
+}
+.format-toolbar.visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate(-50%, calc(-100% - 8px)) scale(1);
+  transition-delay: 0s;
+}
+.format-button {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: 500 13px/1 var(--sans);
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    transform 80ms ease;
+}
+.format-button:hover {
+  background: var(--menu-hover);
+}
+.format-button:active {
+  transform: scale(0.94);
+}
+.format-button b,
+.format-button strong {
+  font-weight: 700;
+}
+.format-button.italic {
+  font-family: "New York", Georgia, serif;
+  font-style: italic;
+  font-size: 15px;
+}
+.format-button.underline {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.format-button.strike {
+  text-decoration: line-through;
+}
+.format-button.code {
+  font: 500 11px/1 var(--mono);
+  letter-spacing: -0.05em;
+}
+.format-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--border);
+}
+.format-color-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.format-group-label {
+  width: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+  font: 600 10px/1 var(--sans);
+}
+.format-color {
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    transform 80ms ease;
+}
+.format-color span {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+.format-color:hover {
+  border-color: var(--border);
+}
+.format-color:active {
+  transform: scale(0.9);
+}
+.format-color.highlight span {
+  border-radius: 3px;
+  background: var(--swatch);
+  opacity: 0.86;
+}
+html[data-theme="light"] .format-toolbar {
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+/* ── Tab drag & drop ─────────────────────────────────────────── */
+
+.tab {
+  touch-action: none;
+  transition:
+    background-color 280ms ease,
+    color 280ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.tab-strip.tab-dragging {
+  cursor: grabbing;
+}
+.tab.dragging {
+  z-index: 3;
+  cursor: grabbing;
+  opacity: 0.96;
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.24),
+    0 2px 6px rgba(0, 0, 0, 0.16);
+  transition: none;
+}
+.tab-strip.tab-dragging .tab:not(.dragging) {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-theme="light"] .tab.dragging {
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.12),
+    0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+/* Floating toolbar opens below the selection near the top edge */
+
+.format-toolbar.below {
+  transform-origin: top center;
+  transform: translate(-50%, 0) scale(0.94);
+}
+.format-toolbar.visible.below {
+  transform: translate(-50%, 0) scale(1);
+}

@@ -44,6 +44,8 @@ export const api = {
     accent?: Appearance["accent"] | null;
     font_family?: Appearance["font_family"] | null;
     editor_font_size?: number | null;
+    dark_shade?: Appearance["dark_shade"] | null;
+    light_shade?: Appearance["light_shade"] | null;
   }) =>
     invoke<ConfigView>("update_settings", { update }),
   hide: () => invoke<void>("hide_window"),
