@@ -177,6 +177,7 @@ pub fn pick_board_files() -> Result<Vec<String>, String> {
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::NSString;
 
+    activate_app();
     let mtm = MainThreadMarker::new()
         .ok_or_else(|| "open panel must run on the main thread".to_string())?;
     let panel = NSOpenPanel::openPanel(mtm);

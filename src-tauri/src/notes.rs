@@ -201,13 +201,8 @@ impl NotesStore {
                 .then(|| created_ms + Duration::hours(TEMP_TTL_HOURS).num_milliseconds());
             let content = fs::read_to_string(&path).unwrap_or_default();
             let preview = make_preview(&content);
-            let title = content
-                .lines()
-                .find_map(|line| line.strip_prefix("# "))
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .unwrap_or_else(|| name.trim_end_matches(".md"))
-                .to_string();
+            let title = first_line_heading(&content)
+                .unwrap_or_else(|| name.trim_end_matches(".md").to_string());
             let description = parse_description(&content);
             notes.push(NoteMeta {
                 name,
@@ -883,11 +878,17 @@ fn system_time_ms(time: Option<std::time::SystemTime>) -> i64 {
 fn first_line_heading(content: &str) -> Option<String> {
     let first = content.lines().next()?;
     let first = first.trim_start_matches('\u{feff}').trim_start();
-    first
-        .strip_prefix("# ")
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
+    let rest = first.strip_prefix('#')?;
+    // `## Subtitle` is not the note title; `#`, `#   ` are empty headings.
+    if rest.starts_with('#') {
+        return None;
+    }
+    let title = rest.trim();
+    if title.is_empty() {
+        None
+    } else {
+        Some(title.to_string())
+    }
 }
 
 fn parse_description(content: &str) -> String {
@@ -1141,6 +1142,25 @@ mod tests {
         // Saving again with the same heading is a no-op.
         let again = store.save("Project Alpha.md", "# Project Alpha\n\nmore\n").unwrap();
         assert_eq!(again.name, "Project Alpha.md");
+    }
+
+    #[test]
+    fn autosave_renames_for_hashtag_without_space() {
+        let (_dir, store) = store();
+        store.create("Untitled").unwrap();
+        let saved = store.save("Untitled.md", "#тест\n\ntext\n").unwrap();
+        assert_eq!(saved.name, "тест.md");
+        assert!(store.exists("тест.md"));
+
+        let spaced = store.save("тест.md", "# тест\n\nmore\n").unwrap();
+        assert_eq!(spaced.name, "тест.md");
+        let listed = store
+            .list()
+            .unwrap()
+            .into_iter()
+            .find(|note| note.name == "тест.md")
+            .unwrap();
+        assert_eq!(listed.title, "тест");
     }
 
     #[test]

@@ -177,7 +177,8 @@ export class FormatToolbar {
       !selection ||
       selection.isCollapsed ||
       selection.rangeCount === 0 ||
-      !this.editor.textarea.contains(selection.getRangeAt(0).startContainer)
+      !this.editor.textarea.contains(selection.getRangeAt(0).startContainer) ||
+      !this.editor.canFormatSelection()
     ) {
       this.hide();
       return;

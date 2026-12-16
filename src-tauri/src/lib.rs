@@ -307,11 +307,31 @@ fn delete_note(
     } else {
         state.notes.delete_to_trash(&name)?;
     }
+    // Drop the deleted note from the persisted tab set before choosing the
+    // replacement, and only fall back to tabs that are still open.
+    mutate_tabs(&state, |config| {
+        config.open_tabs.retain(|tab| tab != &name);
+    });
     if was_active {
-        let remaining = state.notes.list()?;
-        let next = match remaining.first() {
-            Some(note) => note.name.clone(),
-            None => state.notes.create("Inbox")?.name,
+        let available: std::collections::HashSet<String> = state
+            .notes
+            .list()?
+            .into_iter()
+            .map(|note| note.name)
+            .collect();
+        let open_next = state
+            .config
+            .lock()
+            .map_err(|_| "config state poisoned".to_string())?
+            .open_tabs
+            .iter()
+            .find(|tab| available.contains(*tab))
+            .cloned();
+        let next = match open_next {
+            Some(tab) => tab,
+            // Closing/deleting the last open tab always opens a clean sheet
+            // instead of quietly loading some older note from disk.
+            None => state.notes.create("Untitled")?.name,
         };
         *state
             .active_note
@@ -319,9 +339,6 @@ fn delete_note(
             .map_err(|_| "state poisoned".to_string())? = Some(next);
     }
     persist_active_note(&state);
-    mutate_tabs(&state, |config| {
-        config.open_tabs.retain(|tab| tab != &name);
-    });
     let result = current_switch_result(&state)?;
     let _ = app.emit("nori://notes-changed", ());
     Ok(result)

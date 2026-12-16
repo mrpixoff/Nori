@@ -3400,6 +3400,9 @@ html[data-theme="light"] .settings-panel {
   border-radius: 2px;
   background: var(--accent);
   pointer-events: none;
+  transition: none;
+}
+.settings-tab-indicator.ready {
   transition:
     transform 320ms var(--spring),
     width 320ms var(--spring);
@@ -4508,86 +4511,61 @@ html[data-theme="light"] .ios-toggle.on {
   background: var(--accent);
 }
 
-/* ── Unified paper shade cards ───────────────────────────────── */
+/* ── Paper shade swatches ────────────────────────────────────── */
 
 .paper-shades {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   display: flex;
-  align-items: stretch;
-  gap: 8px;
+  align-items: center;
+  gap: 7px;
 }
-.paper-card {
-  width: 62px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
+.paper-swatch {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
   padding: 0;
-  border: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
   background: transparent;
   cursor: pointer;
-  color: var(--text-faint);
-  font: 500 9px/1.2 var(--sans);
-  transition: transform 90ms ease;
-}
-.paper-card-preview {
-  position: relative;
-  display: block;
-  height: 38px;
-  border-radius: 8px;
-  background: var(--swatch);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-  overflow: hidden;
   transition:
-    border-color 160ms ease,
-    box-shadow 160ms ease;
+    border-color 140ms ease,
+    transform 80ms ease;
 }
-.paper-card-preview i {
-  position: absolute;
-  left: 8px;
-  height: 3px;
-  border-radius: 2px;
-  background: rgba(240, 242, 248, 0.62);
+.paper-swatch span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--swatch);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 1px 2px rgba(0, 0, 0, 0.24);
+  transition: border-color 140ms ease;
 }
-.paper-card-preview i:first-child {
-  top: 12px;
-  width: 34px;
+html[data-theme="light"] .paper-swatch span {
+  border-color: rgba(0, 0, 0, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    0 1px 2px rgba(0, 0, 0, 0.1);
 }
-.paper-card-preview i:last-child {
-  top: 21px;
-  width: 22px;
+.paper-swatch:hover {
+  border-color: var(--border);
 }
-html[data-theme="light"] .paper-card-preview {
-  border-color: rgba(0, 0, 0, 0.16);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-html[data-theme="light"] .paper-card-preview i {
-  background: rgba(24, 24, 27, 0.34);
-}
-.paper-card-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: center;
-}
-.paper-card:hover .paper-card-preview {
+.paper-swatch:hover span {
   border-color: rgba(255, 255, 255, 0.4);
 }
-html[data-theme="light"] .paper-card:hover .paper-card-preview {
-  border-color: rgba(0, 0, 0, 0.3);
+html[data-theme="light"] .paper-swatch:hover span {
+  border-color: rgba(0, 0, 0, 0.32);
 }
-.paper-card:active {
-  transform: scale(0.96);
+.paper-swatch:active {
+  transform: scale(0.95);
 }
-.paper-card.active .paper-card-preview {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 2px var(--accent-soft, rgba(94, 106, 210, 0.24)),
-    0 2px 6px rgba(0, 0, 0, 0.22);
-}
-.paper-card.active .paper-card-name {
-  color: var(--text);
+.paper-swatch.active {
+  border-color: var(--text);
 }
 
 /* ── Formatting palette ──────────────────────────────────────── */
@@ -4725,31 +4703,13 @@ html[data-theme="light"] .paper-card:hover .paper-card-preview {
   display: block;
   touch-action: none;
 }
-.board-hint {
-  position: absolute;
-  left: 50%;
-  top: 42%;
-  transform: translate(-50%, -50%);
-  padding: 10px 16px;
-  border: 1px dashed var(--border);
-  border-radius: 12px;
-  color: var(--text-faint);
-  font: 500 12px/1.4 var(--sans);
-  pointer-events: none;
-  text-align: center;
-  max-width: 340px;
-  transition: opacity 180ms ease;
-}
-.board-hint.hidden {
-  opacity: 0;
-}
 .board-view .board-zoom,
 .board-view .board-toolbar {
   position: absolute;
   z-index: 5;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   border: 1px solid var(--menu-border, var(--border));
   background: var(--menu-bg, var(--surface));
   box-shadow:
@@ -4766,41 +4726,53 @@ html[data-theme="light"] .board-view .board-toolbar {
     0 2px 8px rgba(0, 0, 0, 0.05);
 }
 .board-zoom {
-  right: 18px;
-  bottom: 18px;
-  padding: 4px;
-  border-radius: 12px;
+  right: 16px;
+  bottom: 16px;
+  padding: 3px;
+  border-radius: 11px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
 }
 .board-zoom-btn,
 .board-zoom-value,
 .board-fit-btn {
-  height: 26px;
-  padding: 0 8px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 6px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-dim);
-  font: 600 11px/1 var(--sans);
+  font: 600 10.5px/1 var(--sans);
+  white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   transition:
     background-color 140ms ease,
     color 140ms ease,
     transform 90ms ease;
 }
 .board-zoom-btn {
-  width: 26px;
+  width: 24px;
   padding: 0;
   justify-content: center;
-  font-size: 15px;
+  font-size: 14px;
 }
 .board-zoom-value {
-  min-width: 46px;
+  min-width: 40px;
+  padding: 0 4px;
   justify-content: center;
   font-variant-numeric: tabular-nums;
   color: var(--text);
+}
+.board-fit-btn {
+  padding: 0 6px;
+}
+.board-zoom .board-tool-sep {
+  margin: 0 1px;
+  height: 16px;
 }
 .board-zoom-btn:hover,
 .board-zoom-value:hover,
@@ -4815,32 +4787,34 @@ html[data-theme="light"] .board-view .board-toolbar {
 }
 .board-toolbar {
   left: 50%;
-  bottom: 18px;
+  bottom: 16px;
   transform: translateX(-50%);
-  padding: 5px 7px;
-  border-radius: 16px;
-  max-width: calc(100% - 36px);
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 14px;
+  max-width: calc(100% - 24px);
   flex-wrap: wrap;
   justify-content: center;
 }
 .board-tool-group {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
 }
 .board-tool {
-  height: 30px;
-  min-width: 30px;
-  padding: 0 6px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-dim);
-  font: 500 11px/1 var(--sans);
+  font: 500 10.5px/1 var(--sans);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 150ms ease,
@@ -4860,21 +4834,22 @@ html[data-theme="light"] .board-view .board-toolbar {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .board-tool-wide {
-  padding: 0 9px;
+  padding: 0 6px;
+  gap: 3px;
 }
 .board-tool-sep {
   width: 1px;
-  height: 20px;
-  margin: 0 4px;
+  height: 18px;
+  margin: 0 1px;
   background: var(--border);
 }
 .board-colors {
-  gap: 4px;
-  padding: 0 2px;
+  gap: 2px;
+  padding: 0 1px;
 }
 .board-color {
-  width: 22px;
-  height: 22px;
+  width: 19px;
+  height: 19px;
   padding: 0;
   display: grid;
   place-items: center;
@@ -4888,8 +4863,8 @@ html[data-theme="light"] .board-view .board-toolbar {
 }
 .board-color::after {
   content: "";
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
   background: var(--swatch);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
@@ -4909,19 +4884,26 @@ html[data-theme="light"] .board-view .board-toolbar {
 .board-width {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 4px;
+  gap: 3px;
+  padding: 0 1px;
   color: var(--text-faint);
 }
 .board-width input[type="range"] {
-  width: 56px;
+  width: 42px;
   accent-color: var(--accent);
 }
 .board-width-value {
-  min-width: 14px;
-  font: 600 10px/1 var(--mono);
+  min-width: 12px;
+  font: 600 9.5px/1 var(--mono);
   color: var(--text-dim);
   text-align: right;
+}
+/* On narrower windows there is not enough room to keep the centered palette
+   beside the bottom-right zoom capsule, so lift the palette one row above it. */
+@media (max-width: 1080px) {
+  .board-toolbar {
+    bottom: 64px;
+  }
 }
 .board-text-input {
   position: absolute;

@@ -269,7 +269,6 @@ export class BoardView {
     this.root.tabIndex = 0;
     this.root.innerHTML = `
       <canvas class="board-canvas"></canvas>
-      <div class="board-hint" id="board-hint">${t("boardPasteHint")}</div>
       <div class="board-zoom" role="group" aria-label="${t("boardFit")}">
         <button type="button" class="board-zoom-btn" data-zoom="out" aria-label="Zoom out">−</button>
         <button type="button" class="board-zoom-value" data-zoom="reset" title="${t("boardZoomReset")}">100%</button>
@@ -314,7 +313,6 @@ export class BoardView {
           <button type="button" class="board-tool" data-action="redo" title="${t("boardRedo")} ⇧⌘Z" aria-label="${t("boardRedo")}">${svg("redo")}</button>
           <button type="button" class="board-tool board-tool-wide" data-action="insert" title="${t("boardInsert")}" aria-label="${t("boardInsert")}">${svg("insert")}<span>${t("boardInsert")}</span></button>
           <button type="button" class="board-tool board-tool-wide" data-action="export" title="${t("boardExport")}" aria-label="${t("boardExport")}">${svg("export")}<span>${t("boardExport")}</span></button>
-          <button type="button" class="ios-toggle on" data-action="grid" role="switch" aria-checked="true" title="${t("boardGrid")}" aria-label="${t("boardGrid")}"></button>
         </div>
       </div>
     `;
@@ -930,8 +928,6 @@ export class BoardView {
 
   private render(): void {
     if (!this.active || this.width <= 0 || this.height <= 0) return;
-    const hint = this.root.querySelector<HTMLElement>("#board-hint");
-    if (hint) hint.classList.toggle("hidden", this.nodes.length > 0);
     this.drawScene(this.ctx, this.camera, this.width, this.height, true);
     const pct = Math.round(this.camera.scale * 100);
     if (this.zoomValue.textContent !== `${pct}%`) {

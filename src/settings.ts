@@ -382,7 +382,16 @@ export function openSettings(): void {
       errorEl.textContent = message;
     };
 
-    const activateTab = (tab: TabId): void => {
+    const positionTabIndicator = (tab: TabId): void => {
+      const button = panel.querySelector<HTMLButtonElement>(
+        `.settings-tab[data-tab="${tab}"]`,
+      );
+      if (!button) return;
+      tabIndicator.style.width = `${button.offsetWidth}px`;
+      tabIndicator.style.transform = `translateX(${button.offsetLeft}px)`;
+    };
+
+    const activateTab = (tab: TabId, animate: boolean): void => {
       activeTab = tab;
       for (const button of Array.from(
         panel.querySelectorAll<HTMLButtonElement>(".settings-tab"),
@@ -396,15 +405,23 @@ export function openSettings(): void {
       )) {
         pane.classList.toggle("hidden", pane.dataset.pane !== tab);
       }
-      requestAnimationFrame(() => {
-        const button = panel.querySelector<HTMLButtonElement>(
-          `.settings-tab[data-tab="${tab}"]`,
-        );
-        if (!button) return;
-        tabIndicator.style.width = `${button.offsetWidth}px`;
-        tabIndicator.style.transform = `translateX(${button.offsetLeft}px)`;
+      if (animate) {
+        positionTabIndicator(tab);
         schedulePillSync();
+        return;
+      }
+      // Initial paint / re-render: place the indicator synchronously while
+      // transitions are disabled, then enable the spring only after the first
+      // paint so it never animates in from the left edge.
+      tabIndicator.classList.remove("ready");
+      positionTabIndicator(tab);
+      void tabIndicator.offsetWidth;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (panel.isConnected) tabIndicator.classList.add("ready");
+        });
       });
+      schedulePillSync();
     };
 
     for (const button of Array.from(
@@ -413,7 +430,7 @@ export function openSettings(): void {
       button.addEventListener("click", () => {
         const tab = button.dataset.tab;
         if (tab === "appearance" || tab === "hotkeys" || tab === "speech") {
-          activateTab(tab);
+          activateTab(tab, true);
         }
       });
     }
@@ -434,9 +451,8 @@ export function openSettings(): void {
       paperShadesEl.innerHTML = items
         .map(
           (item) => `
-            <button type="button" class="paper-card${item.id === selected ? " active" : ""}" data-paper-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}" aria-pressed="${item.id === selected}">
-              <span class="paper-card-preview"><i></i><i></i></span>
-              <span class="paper-card-name">${t(item.labelKey)}</span>
+            <button type="button" class="paper-swatch${item.id === selected ? " active" : ""}" data-paper-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}" aria-pressed="${item.id === selected}">
+              <span></span>
             </button>`,
         )
         .join("");
@@ -896,7 +912,7 @@ export function openSettings(): void {
 
     renderHotkeys();
     renderLanguage();
-    activateTab(activeTab);
+    activateTab(activeTab, false);
   };
 
   render();
