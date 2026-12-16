@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 460" width="1400" height="460" role="img" aria-label="Nori v0.2.0 — a quiet, keyboard-first notebook for macOS">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F7F4ED"/>
+      <stop offset="1" stop-color="#EFEBE1"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="84%" cy="18%" r="55%">
+      <stop offset="0" stop-color="#5E6AD2" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#5E6AD2" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="56" height="56" patternUnits="userSpaceOnUse">
+      <path d="M56 0H0V56" fill="none" stroke="#1C1B18" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#26231D" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="squircle">
+      <rect x="1016" y="96" width="272" height="272" rx="64"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1400" height="460" fill="url(#paper)"/>
+  <rect width="1400" height="460" fill="url(#grid)"/>
+  <rect width="1400" height="460" fill="url(#glow)"/>
+  <rect x="0.5" y="0.5" width="1399" height="459" fill="none" stroke="#DCD6C9"/>
+
+  <!-- Brand mark: the Nori ghost in headphones -->
+  <g filter="url(#shadow)">
+    <rect x="1016" y="96" width="272" height="272" rx="64" fill="#141518"/>
+  </g>
+  <g clip-path="url(#squircle)">
+    <circle cx="1244" cy="154" r="120" fill="#5E6AD2" opacity="0.12"/>
+    <!-- headphones band -->
+    <path d="M1078 232c8-51 47-82 74-82s66 31 74 82" fill="none" stroke="#5E6AD2" stroke-width="18" stroke-linecap="round"/>
+    <path d="M1093 232c8-38 35-60 59-60s51 22 59 60" fill="none" stroke="#2E3565" stroke-width="6" stroke-linecap="round" opacity="0.65"/>
+    <!-- earcups -->
+    <rect x="1056" y="220" width="30" height="74" rx="15" fill="#4B55C7"/>
+    <rect x="1218" y="220" width="30" height="74" rx="15" fill="#4B55C7"/>
+    <!-- ghost body -->
+    <path d="M1128 294c0-47 12-78 38-78s38 31 38 78v25c0 8-6 12-12 9-6-3-10 1-12 8-3 10-11 13-18 8-6-4-12-4-18 0-7 5-15 2-18-8-2-7-6-11-12-8-6 3-12-1-12-9z" fill="#F8F7F4"/>
+    <!-- face -->
+    <ellipse cx="1150" cy="292" rx="6.5" ry="8" fill="#1A1B20"/>
+    <ellipse cx="1182" cy="292" rx="6.5" ry="8" fill="#1A1B20"/>
+    <path d="M1161 310c4 5 10 5 14 0" fill="none" stroke="#1A1B20" stroke-width="4" stroke-linecap="round"/>
+    <!-- recording dot -->
+    <circle cx="1242" cy="332" r="9" fill="#F04438"/>
+  </g>
+
+  <!-- Copy -->
+  <g fill="#191917" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="84" y="80" width="158" height="34" rx="17" fill="#191917" fill-opacity="0.055" stroke="#191917" stroke-opacity="0.12"/>
+    <text x="104" y="102" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" letter-spacing="1.2" fill="#4F5BD5">v0.2.0 · macOS</text>
+    <text x="82" y="226" font-size="112" font-weight="650" letter-spacing="-5">Nori</text>
+    <text x="86" y="288" font-size="31" font-weight="450" fill="#4D4C47" letter-spacing="-0.4">A quiet, keyboard-first notebook for macOS.</text>
+    <text x="86" y="334" font-size="20" fill="#6A6862">Press Option-Space. Write, sketch, calculate — then get back to what you were doing.</text>
+  </g>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="1.3" fill="#77746C">
+    <text x="86" y="398">WYSIWYG NOTES</text>
+    <text x="238" y="398" fill="#B7B1A4">/</text>
+    <text x="260" y="398">INFINITE BOARD</text>
+    <text x="424" y="398" fill="#B7B1A4">/</text>
+    <text x="446" y="398">OFFLINE WHISPER</text>
+    <text x="612" y="398" fill="#B7B1A4">/</text>
+    <text x="634" y="398">GHOST OVERLAY</text>
+  </g>
+</svg>
