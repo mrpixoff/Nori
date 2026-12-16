@@ -270,7 +270,6 @@ export class BoardView {
     this.root.tabIndex = 0;
     this.root.innerHTML = `
       <canvas class="board-canvas"></canvas>
-      <input type="file" class="board-file-input" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" multiple />
       <div class="board-zoom" role="group" aria-label="${t("boardFit")}">
         <button type="button" class="board-zoom-btn" data-zoom="out" aria-label="Zoom out">−</button>
         <button type="button" class="board-zoom-value" data-zoom="reset" title="${t("boardZoomReset")}">100%</button>
@@ -313,7 +312,10 @@ export class BoardView {
         <div class="board-tool-group">
           <button type="button" class="board-tool" data-action="undo" title="${t("boardUndo")} ⌘Z" aria-label="${t("boardUndo")}">${svg("undo")}</button>
           <button type="button" class="board-tool" data-action="redo" title="${t("boardRedo")} ⇧⌘Z" aria-label="${t("boardRedo")}">${svg("redo")}</button>
-          <button type="button" class="board-tool board-tool-wide" data-action="insert" title="${t("boardInsert")}" aria-label="${t("boardInsert")}">${svg("insert")}<span>${t("boardInsert")}</span></button>
+          <label class="board-tool board-tool-wide board-insert-tool" title="${t("boardInsert")}" aria-label="${t("boardInsert")}">
+            ${svg("insert")}<span>${t("boardInsert")}</span>
+            <input type="file" class="board-file-input" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" multiple aria-label="${t("boardInsert")}" />
+          </label>
           <button type="button" class="board-tool board-tool-wide" data-action="export" title="${t("boardExport")}" aria-label="${t("boardExport")}">${svg("export")}<span>${t("boardExport")}</span></button>
         </div>
       </div>
@@ -330,10 +332,15 @@ export class BoardView {
 
     this.fileInput.addEventListener("change", () => {
       const files = Array.from(this.fileInput.files ?? []);
-      this.fileInput.value = "";
       if (files.length > 0) void this.addBrowserFiles(files);
     });
-    this.toolbar.addEventListener("pointerdown", (event) => event.stopPropagation());
+    this.toolbar.addEventListener("pointerdown", (event) => {
+      if ((event.target as HTMLElement).closest(".board-file-input")) {
+        event.stopPropagation();
+        return;
+      }
+      event.stopPropagation();
+    });
 
     this.bindCanvas();
     this.bindToolbar();
@@ -1423,35 +1430,39 @@ export class BoardView {
   private async addBrowserFiles(files: File[]): Promise<void> {
     const rels: string[] = [];
     let failed = false;
-    for (const file of files) {
-      try {
-        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
-        const name = file.name.toLowerCase();
-        const type = file.type.toLowerCase();
-        if (type === "application/pdf" || name.endsWith(".pdf")) {
-          const pages = await api.importBoardPdfBytes(bytes);
-          rels.push(...pages);
-        } else if (
-          type.startsWith("image/") ||
-          /\.(png|jpe?g|webp|gif)$/.test(name)
-        ) {
-          rels.push(await api.importBoardImageBytes(bytes));
-        } else {
+    try {
+      for (const file of files) {
+        try {
+          const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+          const name = file.name.toLowerCase();
+          const type = file.type.toLowerCase();
+          if (type === "application/pdf" || name.endsWith(".pdf")) {
+            const pages = await api.importBoardPdfBytes(bytes);
+            rels.push(...pages);
+          } else if (
+            type.startsWith("image/") ||
+            /\.(png|jpe?g|webp|gif)$/.test(name)
+          ) {
+            rels.push(await api.importBoardImageBytes(bytes));
+          } else {
+            failed = true;
+            this.options.showToast(t("boardImageUnsupported"), "danger");
+          }
+        } catch (error) {
           failed = true;
-          this.options.showToast(t("boardImageUnsupported"), "danger");
+          this.options.showToast(String(error), "danger", 3200);
         }
-      } catch (error) {
-        failed = true;
-        this.options.showToast(String(error), "danger", 3200);
       }
-    }
-    if (rels.length > 0) {
-      for (let index = 0; index < rels.length; index += 1) {
-        await this.placeImage(rels[index], index, rels.length);
+      if (rels.length > 0) {
+        for (let index = 0; index < rels.length; index += 1) {
+          await this.placeImage(rels[index], index, rels.length);
+        }
+        this.options.showToast(t("boardImageInserted"), "success");
+      } else if (!failed) {
+        this.options.showToast(t("boardImageUnsupported"), "danger");
       }
-      this.options.showToast(t("boardImageInserted"), "success");
-    } else if (!failed) {
-      this.options.showToast(t("boardImageUnsupported"), "danger");
+    } finally {
+      this.fileInput.value = "";
     }
   }
 
@@ -1603,8 +1614,14 @@ export class BoardView {
 
   private bindToolbar(): void {
     this.toolbar.addEventListener("click", (event) => {
-      event.stopPropagation();
       const target = event.target as HTMLElement;
+      // The real file input sits on top of the "Photo / PDF" control. Never
+      // preventDefault (or swallow) its click, or the native picker is cancelled.
+      if (target.closest(".board-file-input")) {
+        event.stopPropagation();
+        return;
+      }
+      event.stopPropagation();
       const toolButton = target.closest<HTMLButtonElement>("[data-tool]");
       if (toolButton?.dataset.tool) {
         event.preventDefault();
@@ -1630,11 +1647,7 @@ export class BoardView {
       const action = actionButton.dataset.action;
       if (action === "undo") this.undo();
       else if (action === "redo") this.redo();
-      else if (action === "insert") {
-        this.fileInput.value = "";
-        this.fileInput.click();
-        return;
-      } else if (action === "export") void this.exportPng();
+      else if (action === "export") void this.exportPng();
       else if (action === "grid") {
         this.grid = !this.grid;
         this.syncGridToggle();
