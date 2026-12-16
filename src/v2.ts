@@ -5,6 +5,7 @@ import type { MessageKey } from "./i18n";
 export interface V2Options {
   editor: Editor;
   createNote: () => void;
+  createBoard: () => void;
   openNote: () => void | Promise<void>;
   saveAs: () => void | Promise<void>;
   insertSketch: () => void;
@@ -18,6 +19,9 @@ function icon(paths: string): string {
 const ICONS = {
   newSheet: icon(
     '<path d="M3.4 1.9h5.8l3.4 3.4v8.2a.6.6 0 0 1-.6.6H3.4a.6.6 0 0 1-.6-.6V2.5a.6.6 0 0 1 .6-.6Z"/><path d="M9.2 1.9v3.4h3.4"/><path d="M8 7.6v4.2M5.9 9.7h4.2"/>',
+  ),
+  board: icon(
+    '<rect x="1.8" y="2.2" width="12.4" height="11.6" rx="1.6"/><circle cx="5" cy="6" r=".9" fill="currentColor" stroke="none"/><circle cx="8" cy="6" r=".9" fill="currentColor" stroke="none"/><circle cx="11" cy="6" r=".9" fill="currentColor" stroke="none"/><circle cx="5" cy="9.4" r=".9" fill="currentColor" stroke="none"/><circle cx="8" cy="9.4" r=".9" fill="currentColor" stroke="none"/><circle cx="11" cy="9.4" r=".9" fill="currentColor" stroke="none"/>',
   ),
   open: icon(
     '<path d="M1.9 4.5c0-.7.5-1.2 1.2-1.2h2.7l1.4 1.6h5.9c.7 0 1.2.5 1.2 1.2v5.4c0 .7-.5 1.2-1.2 1.2H3.1c-.7 0-1.2-.5-1.2-1.2Z"/><path d="M2.2 7.2h11.8"/>',
@@ -49,6 +53,7 @@ interface MenuItem {
 
 const MENU_ITEMS: MenuItem[] = [
   { action: "new", labelKey: "menuNew", shortcut: "⌘N", icon: "newSheet" },
+  { action: "board", labelKey: "menuBoard", shortcut: "⇧⌘B", icon: "board" },
   { action: "open", labelKey: "menuOpen", shortcut: "⌘O", icon: "open" },
   { action: "save-as", labelKey: "menuSaveAs", shortcut: "⇧⌘S", icon: "saveAs" },
   {
@@ -208,6 +213,9 @@ export class V2Chrome {
       switch (action) {
         case "new":
           this.options.createNote();
+          break;
+        case "board":
+          this.options.createBoard();
           break;
         case "open":
           void this.options.openNote();

@@ -643,6 +643,75 @@ fn delete_asset(state: State<'_, AppState>, path: String) -> Result<(), String> 
     state.notes.delete_asset(&path)
 }
 
+/// Save the image currently on the macOS pasteboard into board assets.
+#[tauri::command]
+fn save_board_clipboard_image(state: State<'_, AppState>) -> Result<Option<String>, String> {
+    match macos_native::clipboard_image_png() {
+        Some(bytes) => Ok(Some(state.notes.save_board_asset_bytes(&bytes, "png")?)),
+        None => Ok(None),
+    }
+}
+
+/// Import an image dropped or picked for the board into `.board-assets/`.
+#[tauri::command]
+fn import_board_image(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    state
+        .notes
+        .save_board_image_file(std::path::Path::new(&path))
+}
+
+/// Rasterize every PDF page into board images.
+#[tauri::command]
+fn import_board_pdf(state: State<'_, AppState>, path: String) -> Result<Vec<String>, String> {
+    state
+        .notes
+        .save_board_pdf(std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn delete_board_asset(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    state.notes.delete_board_asset(&path)
+}
+
+/// Native multi-select picker for board images and PDFs.
+#[tauri::command(async)]
+fn pick_board_files(app: AppHandle) -> Result<Vec<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(macos_native::pick_board_files());
+    })
+    .map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
+/// Export board PNG bytes through the native macOS save panel.
+#[tauri::command(async)]
+fn export_board_png(
+    app: AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    if bytes.is_empty() {
+        return Err("empty PNG export".into());
+    }
+    let default_name = if name.to_ascii_lowercase().ends_with(".png") {
+        name
+    } else {
+        format!("{name}.png")
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(macos_native::pick_save_file_png(&default_name));
+    })
+    .map_err(|e| e.to_string())?;
+    let picked = rx.recv().map_err(|e| e.to_string())??;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    std::fs::write(&path, &bytes).map_err(|e| format!("cannot write {path}: {e}"))?;
+    Ok(Some(path))
+}
+
 /// Open a Markdown file picked with the native macOS panel, import it into
 /// the notes folder if needed, and switch to it.
 #[tauri::command(async)]
@@ -912,6 +981,12 @@ pub fn run() {
             save_clipboard_image,
             import_image,
             delete_asset,
+            save_board_clipboard_image,
+            import_board_image,
+            import_board_pdf,
+            delete_board_asset,
+            pick_board_files,
+            export_board_png,
             validate_accelerator,
             make_qr,
             toggle_ghost,

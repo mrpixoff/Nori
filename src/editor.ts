@@ -1,4 +1,11 @@
 import { t } from "./i18n";
+import {
+  mapMarkdownToVisible,
+  mapVisibleToMarkdown,
+  parseInline,
+  renderInline,
+  serializeInline,
+} from "./inline-format";
 import type { CalcLine } from "./types";
 import {
   createSketchEditor,
@@ -163,113 +170,89 @@ export class Editor {
     return a <= b ? { start: a, end: b } : { start: b, end: a };
   }
 
-  /** Toggle a Markdown/HTML wrapper around the current selection. */
+  /** Toggle inline formatting around the current selection (WYSIWYG). */
   formatInline(kind: "bold" | "italic" | "underline" | "strike" | "code"): void {
-    const wrappers: Record<string, [string, string]> = {
-      bold: ["**", "**"],
-      italic: ["*", "*"],
-      underline: ["<u>", "</u>"],
-      strike: ["~~", "~~"],
-      code: ["`", "`"],
-    };
-    const [prefix, suffix] = wrappers[kind];
-    this.wrapSelection(prefix, suffix);
-  }
-
-  /** Wrap the selection in a persistent color span or highlighter mark. */
-  formatColor(color: string, highlight: boolean): void {
-    const open = highlight
-      ? `<mark style="background-color:${color}">`
-      : `<span style="color:${color}">`;
-    const close = highlight ? "</mark>" : "</span>";
-    this.wrapSelection(open, close);
-  }
-
-  private wrapSelection(prefix: string, suffix: string): void {
-    const range = this.selectionOffsets();
-    if (!range) return;
-    const { start, end } = range;
-    const selected = this.model.slice(start, end);
-    if (!selected) return;
-    const before = this.model.slice(0, start);
-    const after = this.model.slice(end);
-
-    let next: string;
-    let nextStart: number;
-    let nextEnd: number;
-
-    if (
-      selected.startsWith(prefix) &&
-      selected.endsWith(suffix) &&
-      selected.length >= prefix.length + suffix.length
-    ) {
-      const inner = selected.slice(prefix.length, selected.length - suffix.length);
-      next = before + inner + after;
-      nextStart = start;
-      nextEnd = start + inner.length;
-    } else if (before.endsWith(prefix) && after.startsWith(suffix)) {
-      next =
-        before.slice(0, before.length - prefix.length) +
-        selected +
-        after.slice(suffix.length);
-      nextStart = start - prefix.length;
-      nextEnd = nextStart + selected.length;
-    } else {
-      next = before + prefix + selected + suffix + after;
-      nextStart = start + prefix.length;
-      nextEnd = nextStart + selected.length;
-    }
-
-    this.applyFormattedModel(next, nextStart, nextEnd);
-  }
-
-  private applyFormattedModel(next: string, start: number, end: number): void {
-    if (next === this.model) return;
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    if (!this.textarea.contains(range.startContainer)) return;
+    if (!this.textarea.contains(range.endContainer)) return;
     this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+
+    if (kind === "code") {
+      this.wrapDomSelection("code", (element) => {
+        element.className = "md-code";
+      });
+    } else {
+      document.execCommand("styleWithCSS", false, "false");
+      const command =
+        kind === "bold"
+          ? "bold"
+          : kind === "italic"
+            ? "italic"
+            : kind === "underline"
+              ? "underline"
+              : "strikeThrough";
+      document.execCommand(command, false);
+    }
+    this.afterFormatMutation();
+  }
+
+  /** Wrap the selection in a persistent text color span or highlighter mark. */
+  formatColor(color: string, highlight: boolean): void {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    if (!this.textarea.contains(range.startContainer)) return;
+    if (!this.textarea.contains(range.endContainer)) return;
+    this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+
+    if (highlight) {
+      this.wrapDomSelection("mark", (element) => {
+        element.dataset.bg = color;
+        element.style.backgroundColor = color;
+      });
+    } else {
+      this.wrapDomSelection("span", (element) => {
+        element.dataset.color = color;
+        element.style.color = color;
+      });
+    }
+    this.afterFormatMutation();
+  }
+
+  private wrapDomSelection(
+    tag: "code" | "span" | "mark",
+    setup: (element: HTMLElement) => void,
+  ): void {
+    const selection = window.getSelection();
+    if (!selection || selection.rangeCount === 0) return;
+    const range = selection.getRangeAt(0);
+    if (range.collapsed) return;
+    const wrapper = document.createElement(tag);
+    setup(wrapper);
+    try {
+      range.surroundContents(wrapper);
+    } catch {
+      const fragment = range.extractContents();
+      wrapper.appendChild(fragment);
+      range.insertNode(wrapper);
+    }
+    const next = document.createRange();
+    next.selectNodeContents(wrapper);
+    selection.removeAllRanges();
+    selection.addRange(next);
+  }
+
+  private afterFormatMutation(): void {
+    const next = this.serialize();
     this.model = next;
     this.editingSketchLine = null;
-    this.revealedLine = null;
-    this.render(null, null);
-    this.selectOffsets(start, end);
-    this.options.onInput(this.model);
     this.updateCursorLine();
+    this.options.onInput(this.model);
   }
 
-  private selectOffsets(start: number, end: number): void {
-    const from = this.locateOffset(start);
-    const to = this.locateOffset(end);
-    const selection = window.getSelection();
-    if (!from || !to || !selection) return;
-    const range = document.createRange();
-    range.setStart(from.node, from.offset);
-    range.setEnd(to.node, to.offset);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    const info = this.infoFromPoint(from.node, from.offset);
-    if (info) this.lastCaret = info;
-  }
-
-  private locateOffset(offset: number): { node: Node; offset: number } | null {
-    const info = this.infoFromOffset(offset);
-    const line = this.textarea.children[info.line] as HTMLElement | undefined;
-    if (!line) return null;
-    if (
-      line.classList.contains("editor-line-image") ||
-      line.classList.contains("editor-line-sketch")
-    ) {
-      return { node: line, offset: 0 };
-    }
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    let remaining = info.offset;
-    let node = walker.nextNode();
-    while (node) {
-      const length = node.textContent?.length ?? 0;
-      if (remaining <= length) return { node, offset: remaining };
-      remaining -= length;
-      node = walker.nextNode();
-    }
-    return { node: line, offset: line.childNodes.length };
-  }
+  // ── Editing ────────────────────────────────────────────────────────────
 
   currentLine(): { index: number; text: string } {
     const info = this.getSelectionInfo() ?? this.lastCaret;
@@ -523,9 +506,32 @@ export class Editor {
   private splitLine(): void {
     const info = this.getSelectionInfo() ?? this.lastCaret;
     const lines = this.model.split("\n");
-    const line = lines[info.line] ?? "";
-    const left = line.slice(0, info.offset);
-    const right = line.slice(info.offset);
+    const lineElement = this.textarea.children[info.line] as HTMLElement | undefined;
+    const selection = window.getSelection();
+    let left: string;
+    let right: string;
+    if (
+      lineElement &&
+      selection &&
+      selection.rangeCount > 0 &&
+      this.textarea.contains(selection.getRangeAt(0).startContainer) &&
+      !lineElement.classList.contains("editor-line-image") &&
+      !lineElement.classList.contains("editor-line-sketch")
+    ) {
+      const range = selection.getRangeAt(0);
+      const leftRange = document.createRange();
+      leftRange.selectNodeContents(lineElement);
+      leftRange.setEnd(range.startContainer, range.startOffset);
+      left = serializeInline(leftRange.cloneContents());
+      const rightRange = document.createRange();
+      rightRange.selectNodeContents(lineElement);
+      rightRange.setStart(range.endContainer, range.endOffset);
+      right = serializeInline(rightRange.cloneContents());
+    } else {
+      const line = lines[info.line] ?? "";
+      left = line.slice(0, info.offset);
+      right = line.slice(info.offset);
+    }
     lines.splice(info.line, 1, left, right);
     const caret = this.lineStartFrom(lines, info.line + 1);
     this.revealedLine = null;
@@ -631,9 +637,10 @@ export class Editor {
       } else if (this.searchQuery) {
         this.appendHighlighted(line, text, index);
         if (text.length === 0) line.append(document.createElement("br"));
+      } else if (text.length === 0) {
+        line.append(document.createElement("br"));
       } else {
-        line.textContent = text;
-        if (text.length === 0) line.append(document.createElement("br"));
+        line.append(renderInline(text));
       }
       fragment.append(line);
     });
@@ -912,7 +919,16 @@ export class Editor {
     const pre = document.createRange();
     pre.selectNodeContents(lineEl);
     pre.setEnd(node, offset);
-    return { line, offset: pre.toString().length };
+    const visibleOffset = pre.toString().length;
+    if (
+      lineEl.classList.contains("editor-line-image") ||
+      lineEl.classList.contains("editor-line-sketch")
+    ) {
+      return { line, offset: visibleOffset };
+    }
+    const lineText = this.model.split("\n")[line] ?? "";
+    const parsed = parseInline(lineText);
+    return { line, offset: mapVisibleToMarkdown(parsed, visibleOffset) };
   }
 
   private infoFromOffset(offset: number): CaretPos {
@@ -962,8 +978,10 @@ export class Editor {
       this.placeCaret(line, 0);
       return;
     }
+    const lineText = this.model.split("\n")[info.line] ?? "";
+    const visibleOffset = mapMarkdownToVisible(parseInline(lineText), info.offset);
     const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
-    let remaining = info.offset;
+    let remaining = visibleOffset;
     let node = walker.nextNode();
     while (node) {
       const length = node.textContent?.length ?? 0;
@@ -1049,7 +1067,7 @@ export class Editor {
       ) {
         parts.push(element.dataset.markdown ?? "");
       } else {
-        parts.push(element.textContent ?? "");
+        parts.push(serializeInline(element));
       }
     }
     return parts.join("\n");

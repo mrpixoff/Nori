@@ -169,6 +169,43 @@ pub fn pick_open_file() -> Result<Option<String>, String> {
     Ok(None)
 }
 
+/// Native multi-select panel for images and PDFs dropped/picked for the board.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+pub fn pick_board_files() -> Result<Vec<String>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::NSString;
+
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| "open panel must run on the main thread".to_string())?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseFiles(true);
+    panel.setCanChooseDirectories(false);
+    panel.setAllowsMultipleSelection(true);
+    let png = NSString::from_str("png");
+    let jpg = NSString::from_str("jpg");
+    let jpeg = NSString::from_str("jpeg");
+    let webp = NSString::from_str("webp");
+    let pdf = NSString::from_str("pdf");
+    let types = NSArray::from_slice(&[&*png, &*jpg, &*jpeg, &*webp, &*pdf]);
+    panel.setAllowedFileTypes(Some(&types));
+    let mut picked = Vec::new();
+    if panel.runModal() == NSModalResponseOK {
+        for url in panel.URLs().iter() {
+            if let Some(path) = url.path() {
+                picked.push(path.to_string());
+            }
+        }
+    }
+    Ok(picked)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pick_board_files() -> Result<Vec<String>, String> {
+    Ok(Vec::new())
+}
+
 /// Native macOS save panel for exporting the active note. Must run on the main
 /// thread.
 #[cfg(target_os = "macos")]
@@ -199,6 +236,38 @@ pub fn pick_save_file(default_name: &str) -> Result<Option<String>, String> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn pick_save_file(_default_name: &str) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+/// Native macOS save panel for exporting a board PNG. Must run on the main thread.
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+pub fn pick_save_file_png(default_name: &str) -> Result<Option<String>, String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
+    use objc2_foundation::NSString;
+
+    let mtm = MainThreadMarker::new()
+        .ok_or_else(|| "save panel must run on the main thread".to_string())?;
+    let panel = NSSavePanel::savePanel(mtm);
+    panel.setCanCreateDirectories(true);
+    panel.setNameFieldStringValue(&NSString::from_str(default_name));
+    let png = NSString::from_str("png");
+    let types = NSArray::from_slice(&[&*png]);
+    panel.setAllowedFileTypes(Some(&types));
+    panel.setAllowsOtherFileTypes(true);
+    if panel.runModal() == NSModalResponseOK {
+        if let Some(url) = panel.URL() {
+            if let Some(path) = url.path() {
+                return Ok(Some(path.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pick_save_file_png(_default_name: &str) -> Result<Option<String>, String> {
     Ok(None)
 }
 

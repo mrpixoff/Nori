@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub const NOTE_EXT: &str = "md";
 pub const TEMP_TTL_HOURS: i64 = 24;
 pub const ASSETS_DIR: &str = "Assets";
+pub const BOARD_ASSETS_DIR: &str = ".board-assets";
+pub const BOARD_MARKER: &str = "<!-- nori-board:v1 -->";
 pub const MAX_DESCRIPTION_LEN: usize = 120;
 const META_FILE: &str = "notes-meta.json";
 const MAX_TITLE_LEN: usize = 80;
@@ -545,6 +547,231 @@ impl NotesStore {
         fs::remove_file(&path).map_err(|e| format!("cannot delete asset: {e}"))
     }
 
+    // ── Infinite board storage ──────────────────────────────────────────
+
+    pub fn board_assets_dir(&self) -> PathBuf {
+        self.root.join(BOARD_ASSETS_DIR)
+    }
+
+    fn next_board_asset(&self, ext: &str) -> Result<(PathBuf, String), String> {
+        let ext = ext.trim_start_matches('.').to_ascii_lowercase();
+        if ext.is_empty() || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("invalid board asset extension".into());
+        }
+        let dir = self.board_assets_dir();
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let stamp = Utc::now().format("%Y%m%d-%H%M%S").to_string();
+        let mut name = format!("{stamp}.{ext}");
+        let mut counter = 2;
+        while dir.join(&name).exists() {
+            name = format!("{stamp}-{counter}.{ext}");
+            counter += 1;
+            if counter > 9999 {
+                return Err("cannot allocate a board asset name".into());
+            }
+        }
+        let rel = format!("{BOARD_ASSETS_DIR}/{name}");
+        Ok((dir.join(&name), rel))
+    }
+
+    /// Save clipboard or in-memory image bytes into `.board-assets/`.
+    pub fn save_board_asset_bytes(&self, bytes: &[u8], ext: &str) -> Result<String, String> {
+        let (path, rel) = self.next_board_asset(ext)?;
+        fs::write(&path, bytes).map_err(|e| format!("cannot save board image: {e}"))?;
+        Ok(rel)
+    }
+
+    /// Import an image file (PNG/JPG/WebP/GIF) into `.board-assets/` as PNG.
+    pub fn save_board_image_file(&self, source: &Path) -> Result<String, String> {
+        if !source.is_file() {
+            return Err(format!("image {} does not exist", source.display()));
+        }
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.to_ascii_lowercase())
+            .ok_or_else(|| "unsupported image".to_string())?;
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+            return Err(format!("unsupported image type: .{ext}"));
+        }
+        let (dest, rel) = self.next_board_asset("png")?;
+        if ext == "png" {
+            fs::copy(source, &dest).map_err(|e| format!("cannot copy image: {e}"))?;
+        } else {
+            let status = std::process::Command::new("sips")
+                .args([
+                    "-s",
+                    "format",
+                    "png",
+                    &source.to_string_lossy(),
+                    "--out",
+                    &dest.to_string_lossy(),
+                ])
+                .status()
+                .map_err(|e| format!("cannot convert image: {e}"))?;
+            if !status.success() || !dest.is_file() {
+                return Err("cannot convert this image to PNG".into());
+            }
+        }
+        Ok(rel)
+    }
+
+    /// Rasterize every PDF page into crisp PNGs stored in `.board-assets/`.
+    #[cfg(target_os = "macos")]
+    pub fn save_board_pdf(&self, source: &Path) -> Result<Vec<String>, String> {
+        use objc2_core_foundation::{
+            CFString, CFStringBuiltInEncodings, CFURL, CFURLPathStyle, CGPoint, CGRect, CGSize,
+        };
+        use objc2_core_graphics::{
+            CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGPDFBox,
+            CGPDFDocument, CGPDFPage,
+        };
+        use objc2_image_io::CGImageDestination;
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        if !source.is_file() {
+            return Err(format!("PDF {} does not exist", source.display()));
+        }
+        let c_path = CString::new(source.as_os_str().as_bytes())
+            .map_err(|_| "invalid PDF path".to_string())?;
+        let cf_path = unsafe {
+            CFString::with_c_string(
+                None,
+                c_path.as_ptr(),
+                CFStringBuiltInEncodings::EncodingUTF8.0,
+            )
+        }
+        .ok_or_else(|| "cannot read PDF path".to_string())?;
+        let source_url = CFURL::with_file_system_path(
+            None,
+            Some(&cf_path),
+            CFURLPathStyle::CFURLPOSIXPathStyle,
+            false,
+        )
+        .ok_or_else(|| "cannot open PDF path".to_string())?;
+        let document = CGPDFDocument::with_url(Some(&source_url))
+            .ok_or_else(|| "cannot open PDF document".to_string())?;
+        let pages = CGPDFDocument::number_of_pages(Some(&document));
+        if pages == 0 {
+            return Err("PDF has no pages".into());
+        }
+        let color_space =
+            CGColorSpace::new_device_rgb().ok_or_else(|| "cannot create color space".to_string())?;
+        let png_type = unsafe {
+            CFString::with_c_string(
+                None,
+                c"public.png".as_ptr(),
+                CFStringBuiltInEncodings::EncodingUTF8.0,
+            )
+        }
+        .ok_or_else(|| "cannot create PNG type".to_string())?;
+
+        let mut saved = Vec::new();
+        for page_number in 1..=pages {
+            let page = CGPDFDocument::page(Some(&document), page_number)
+                .ok_or_else(|| format!("cannot read PDF page {page_number}"))?;
+            let rect = CGPDFPage::box_rect(Some(&page), CGPDFBox::MediaBox);
+            let page_w = rect.size.width as f64;
+            let page_h = rect.size.height as f64;
+            if page_w <= 0.0 || page_h <= 0.0 {
+                continue;
+            }
+            let scale = (2048.0 / page_w.max(page_h)).min(2.0).max(0.5);
+            let width = (page_w * scale).round().max(1.0) as usize;
+            let height = (page_h * scale).round().max(1.0) as usize;
+
+            let context = unsafe {
+                CGBitmapContextCreate(
+                    std::ptr::null_mut(),
+                    width,
+                    height,
+                    8,
+                    0,
+                    Some(&color_space),
+                    1,
+                )
+            }
+            .ok_or_else(|| "cannot create PDF bitmap context".to_string())?;
+            CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
+            CGContext::fill_rect(
+                Some(&context),
+                CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(width as f64, height as f64)),
+            );
+            CGContext::scale_ctm(Some(&context), scale, scale);
+            CGContext::translate_ctm(
+                Some(&context),
+                -rect.origin.x as f64,
+                -rect.origin.y as f64,
+            );
+            CGContext::draw_pdf_page(Some(&context), Some(&page));
+            let image = CGBitmapContextCreateImage(Some(&context))
+                .ok_or_else(|| "cannot snapshot PDF page".to_string())?;
+
+            let (dest, rel) = self.next_board_asset("png")?;
+            let c_dest = CString::new(dest.as_os_str().as_bytes())
+                .map_err(|_| "invalid asset path".to_string())?;
+            let cf_dest = unsafe {
+                CFString::with_c_string(
+                    None,
+                    c_dest.as_ptr(),
+                    CFStringBuiltInEncodings::EncodingUTF8.0,
+                )
+            }
+            .ok_or_else(|| "cannot read asset path".to_string())?;
+            let dest_url = CFURL::with_file_system_path(
+                None,
+                Some(&cf_dest),
+                CFURLPathStyle::CFURLPOSIXPathStyle,
+                false,
+            )
+            .ok_or_else(|| "cannot open asset path".to_string())?;
+            let destination = unsafe {
+                CGImageDestination::with_url(&dest_url, &png_type, 1, None)
+            }
+            .ok_or_else(|| "cannot create PNG writer".to_string())?;
+            let ok = unsafe {
+                destination.add_image(&image, None);
+                destination.finalize()
+            };
+            if !ok || !dest.is_file() {
+                let _ = fs::remove_file(&dest);
+                return Err(format!("cannot write PDF page {page_number}"));
+            }
+            saved.push(rel);
+        }
+        if saved.is_empty() {
+            return Err("PDF contains no drawable pages".into());
+        }
+        Ok(saved)
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn save_board_pdf(&self, _source: &Path) -> Result<Vec<String>, String> {
+        Err("PDF rendering is only available on macOS".into())
+    }
+
+    pub fn board_asset_path(&self, relative: &str) -> Result<PathBuf, String> {
+        let trimmed = relative.trim();
+        let Some(name) = trimmed.strip_prefix(&format!("{BOARD_ASSETS_DIR}/")) else {
+            return Err(format!("invalid board asset path: {relative}"));
+        };
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err(format!("invalid board asset path: {relative}"));
+        }
+        let path = self.board_assets_dir().join(name);
+        if !path.is_file() {
+            return Err(format!("board asset {relative} does not exist"));
+        }
+        Ok(path)
+    }
+
+    pub fn delete_board_asset(&self, relative: &str) -> Result<(), String> {
+        let path = self.board_asset_path(relative)?;
+        fs::remove_file(&path).map_err(|e| format!("cannot delete board asset: {e}"))
+    }
+
     pub fn set_temp(&self, name: &str, temp: bool) -> Result<SaveResult, String> {
         let path = self.path_for(name)?;
         if !path.is_file() {
@@ -673,7 +900,17 @@ fn parse_description(content: &str) -> String {
     description.chars().take(MAX_DESCRIPTION_LEN).collect()
 }
 
+fn is_board_content(content: &str) -> bool {
+    content
+        .lines()
+        .take(4)
+        .any(|line| line.trim() == BOARD_MARKER)
+}
+
 fn make_preview(content: &str) -> String {
+    if is_board_content(content) {
+        return "Infinite board".to_string();
+    }
     let plain: String = content
         .lines()
         .filter(|line| !line.trim_start().starts_with("<!-- nori-sketch:"))
@@ -709,6 +946,25 @@ mod tests {
             dir.path().join("config").join("notes-meta.json"),
         );
         (dir, store)
+    }
+
+    #[test]
+    fn board_note_round_trips_with_objects_and_assets() {
+        let (_dir, store) = store();
+        let content = "# Board\n<!-- nori-board:v1 -->\n{\"version\":1,\"nodes\":[{\"id\":\"n1\",\"type\":\"shape\",\"shape\":\"rect\",\"x\":10,\"y\":20,\"w\":120,\"h\":80,\"color\":\"#3b82f6\",\"width\":3},{\"id\":\"n2\",\"type\":\"text\",\"x\":40,\"y\":60,\"w\":220,\"text\":\"Hello board\",\"color\":\"#e6e8ee\",\"size\":16}]}\n";
+        store.save("Board.md", content).unwrap();
+        assert_eq!(store.read("Board.md").unwrap(), content);
+        let listed = store.list().unwrap();
+        assert_eq!(listed[0].title, "Board");
+        assert_eq!(listed[0].preview, "Infinite board");
+
+        let rel = store
+            .save_board_asset_bytes(&[0x89, b'P', b'N', b'G'], "png")
+            .unwrap();
+        assert!(rel.starts_with(".board-assets/"));
+        assert!(store.board_asset_path(&rel).unwrap().is_file());
+        assert!(store.board_asset_path("../config.json").is_err());
+        store.delete_board_asset(&rel).unwrap();
     }
 
     #[test]

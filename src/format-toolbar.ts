@@ -1,39 +1,47 @@
 import type { Editor } from "./editor";
 import { t } from "./i18n";
 
-interface TextColor {
+interface ColorChoice {
   id: string;
   value: string;
+  labelKey:
+    | "formatColorAdaptive"
+    | "formatColorBlue"
+    | "formatColorEmerald"
+    | "formatColorAmber"
+    | "formatColorCoral"
+    | "formatHighlightYellow"
+    | "formatHighlightGreen"
+    | "formatHighlightBlue"
+    | "formatHighlightPink"
+    | "formatHighlightOrange";
 }
 
-interface HighlightColor {
-  id: string;
-  value: string;
-}
-
-const TEXT_COLORS: TextColor[] = [
-  { id: "red", value: "#e5484d" },
-  { id: "amber", value: "#d97706" },
-  { id: "green", value: "#2e9e63" },
-  { id: "blue", value: "#3b82f6" },
-  { id: "violet", value: "#8b5cf6" },
+const TEXT_COLORS: ColorChoice[] = [
+  { id: "adaptive", value: "var(--text)", labelKey: "formatColorAdaptive" },
+  { id: "blue", value: "#3b82f6", labelKey: "formatColorBlue" },
+  { id: "emerald", value: "#10b981", labelKey: "formatColorEmerald" },
+  { id: "amber", value: "#f59e0b", labelKey: "formatColorAmber" },
+  { id: "coral", value: "#f04438", labelKey: "formatColorCoral" },
 ];
 
-const HIGHLIGHTS: HighlightColor[] = [
-  { id: "red", value: "rgba(229, 72, 77, 0.28)" },
-  { id: "amber", value: "rgba(217, 119, 6, 0.3)" },
-  { id: "green", value: "rgba(46, 158, 99, 0.28)" },
-  { id: "blue", value: "rgba(59, 130, 246, 0.26)" },
-  { id: "violet", value: "rgba(139, 92, 246, 0.26)" },
+const HIGHLIGHTS: ColorChoice[] = [
+  { id: "yellow", value: "rgba(250, 204, 21, 0.5)", labelKey: "formatHighlightYellow" },
+  { id: "green", value: "rgba(52, 211, 153, 0.45)", labelKey: "formatHighlightGreen" },
+  { id: "blue", value: "rgba(96, 165, 250, 0.45)", labelKey: "formatHighlightBlue" },
+  { id: "pink", value: "rgba(244, 114, 182, 0.45)", labelKey: "formatHighlightPink" },
+  { id: "orange", value: "rgba(251, 146, 60, 0.48)", labelKey: "formatHighlightOrange" },
 ];
 
 const MARKER_ICON = `<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.8 2.6 3.6 3.6-5.9 5.9H3.9v-3.6z"/><path d="M2.4 13.7h11.2"/></svg>`;
+const CHEVRON_ICON = `<svg viewBox="0 0 10 10" width="8" height="8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2.2 3.7 2.8 2.8 2.8-2.8"/></svg>`;
 
 export class FormatToolbar {
   private readonly editor: Editor;
   private readonly element: HTMLElement;
   private visible = false;
   private frame = 0;
+  private openPalette: "text" | "highlight" | null = null;
 
   constructor(editor: Editor) {
     this.editor = editor;
@@ -41,27 +49,33 @@ export class FormatToolbar {
     this.element.className = "format-toolbar";
     this.element.setAttribute("role", "toolbar");
     this.element.setAttribute("aria-label", t("formatBold"));
+
+    const swatches = (choices: ColorChoice[], attr: string): string =>
+      choices
+        .map(
+          (color) =>
+            `<button type="button" class="format-swatch" ${attr}="${color.id}" style="--swatch:${color.value}" title="${t(color.labelKey)}" aria-label="${t(color.labelKey)}"><span></span></button>`,
+        )
+        .join("");
+
     this.element.innerHTML = `
-      <button type="button" class="format-button" data-format="bold" title="${t("formatBold")} ⌘B" aria-label="${t("formatBold")}"><b>B</b></button>
-      <button type="button" class="format-button italic" data-format="italic" title="${t("formatItalic")} ⌘I" aria-label="${t("formatItalic")}">I</button>
-      <button type="button" class="format-button underline" data-format="underline" title="${t("formatUnderline")} ⌘U" aria-label="${t("formatUnderline")}">U</button>
-      <button type="button" class="format-button strike" data-format="strike" title="${t("formatStrike")}" aria-label="${t("formatStrike")}">S</button>
-      <button type="button" class="format-button code" data-format="code" title="${t("formatCode")}" aria-label="${t("formatCode")}">{ }</button>
-      <span class="format-divider" aria-hidden="true"></span>
-      <div class="format-color-group" role="group" aria-label="${t("formatTextColor")}">
-        <span class="format-group-label" aria-hidden="true">A</span>
-        ${TEXT_COLORS.map(
-          (color) =>
-            `<button type="button" class="format-color" data-text-color="${color.id}" style="--swatch:${color.value}" title="${t("formatTextColor")}" aria-label="${t("formatTextColor")}"></button>`,
-        ).join("")}
+      <div class="format-row">
+        <button type="button" class="format-button" data-format="bold" title="${t("formatBold")} ⌘B" aria-label="${t("formatBold")}"><b>B</b></button>
+        <button type="button" class="format-button italic" data-format="italic" title="${t("formatItalic")} ⌘I" aria-label="${t("formatItalic")}">I</button>
+        <button type="button" class="format-button underline" data-format="underline" title="${t("formatUnderline")} ⌘U" aria-label="${t("formatUnderline")}">U</button>
+        <button type="button" class="format-button strike" data-format="strike" title="${t("formatStrike")}" aria-label="${t("formatStrike")}">S</button>
+        <button type="button" class="format-button code" data-format="code" title="${t("formatCode")}" aria-label="${t("formatCode")}">{ }</button>
+        <span class="format-divider" aria-hidden="true"></span>
+        <button type="button" class="format-button format-trigger" data-palette-toggle="text" title="${t("formatTextColor")}" aria-label="${t("formatTextColor")}" aria-expanded="false"><span class="format-trigger-letter">A</span>${CHEVRON_ICON}</button>
+        <button type="button" class="format-button format-trigger" data-palette-toggle="highlight" title="${t("formatHighlight")}" aria-label="${t("formatHighlight")}" aria-expanded="false"><span class="format-trigger-marker">${MARKER_ICON}</span>${CHEVRON_ICON}</button>
       </div>
-      <span class="format-divider" aria-hidden="true"></span>
-      <div class="format-color-group" role="group" aria-label="${t("formatHighlight")}">
-        <span class="format-group-label" aria-hidden="true">${MARKER_ICON}</span>
-        ${HIGHLIGHTS.map(
-          (color) =>
-            `<button type="button" class="format-color highlight" data-highlight-color="${color.id}" style="--swatch:${color.value}" title="${t("formatHighlight")}" aria-label="${t("formatHighlight")}"></button>`,
-        ).join("")}
+      <div class="format-palette" data-palette="text" role="group" aria-label="${t("formatTextColor")}">
+        <span class="format-palette-title">${t("formatTextColor")}</span>
+        <div class="format-swatches">${swatches(TEXT_COLORS, "data-text-color")}</div>
+      </div>
+      <div class="format-palette" data-palette="highlight" role="group" aria-label="${t("formatHighlight")}">
+        <span class="format-palette-title">${t("formatHighlight")}</span>
+        <div class="format-swatches">${swatches(HIGHLIGHTS, "data-highlight-color")}</div>
       </div>
     `;
     document.body.append(this.element);
@@ -77,6 +91,13 @@ export class FormatToolbar {
       if (!button) return;
       event.preventDefault();
       event.stopPropagation();
+
+      const toggle = button.dataset.paletteToggle;
+      if (toggle === "text" || toggle === "highlight") {
+        this.setPalette(this.openPalette === toggle ? null : toggle);
+        return;
+      }
+
       const format = button.dataset.format;
       if (
         format === "bold" ||
@@ -91,11 +112,13 @@ export class FormatToolbar {
           (entry) => entry.id === button.dataset.textColor,
         );
         if (color) this.editor.formatColor(color.value, false);
+        this.setPalette(null);
       } else if (button.dataset.highlightColor) {
         const color = HIGHLIGHTS.find(
           (entry) => entry.id === button.dataset.highlightColor,
         );
         if (color) this.editor.formatColor(color.value, true);
+        this.setPalette(null);
       }
       this.schedule();
     });
@@ -106,10 +129,38 @@ export class FormatToolbar {
     document.addEventListener(
       "keydown",
       (event) => {
-        if (event.key === "Escape" && this.visible) this.hide();
+        if (event.key === "Escape" && this.visible) {
+          if (this.openPalette) this.setPalette(null);
+          else this.hide();
+        }
       },
       true,
     );
+    document.addEventListener(
+      "mousedown",
+      (event) => {
+        if (!this.openPalette) return;
+        const target = event.target as Node;
+        if (!this.element.contains(target)) this.setPalette(null);
+      },
+      true,
+    );
+  }
+
+  private setPalette(palette: "text" | "highlight" | null): void {
+    this.openPalette = palette;
+    for (const panel of Array.from(
+      this.element.querySelectorAll<HTMLElement>(".format-palette"),
+    )) {
+      panel.classList.toggle("open", panel.dataset.palette === palette);
+    }
+    for (const button of Array.from(
+      this.element.querySelectorAll<HTMLButtonElement>("[data-palette-toggle]"),
+    )) {
+      const open = button.dataset.paletteToggle === palette;
+      button.classList.toggle("open", open);
+      button.setAttribute("aria-expanded", String(open));
+    }
   }
 
   private schedule(): void {
@@ -140,13 +191,13 @@ export class FormatToolbar {
       this.hide();
       return;
     }
-    const width = this.element.offsetWidth || 360;
+    const width = this.element.offsetWidth || 280;
     const half = width / 2;
     const center = Math.min(
       window.innerWidth - half - 10,
       Math.max(half + 10, rect.left + rect.width / 2),
     );
-    const below = rect.top < 64;
+    const below = rect.top < 96;
     this.element.classList.toggle("below", below);
     this.element.style.left = `${center}px`;
     this.element.style.top = below ? `${rect.bottom + 10}px` : `${rect.top - 8}px`;
@@ -157,6 +208,7 @@ export class FormatToolbar {
   private hide(): void {
     if (!this.visible) return;
     this.visible = false;
+    this.setPalette(null);
     this.element.classList.remove("visible");
   }
 }

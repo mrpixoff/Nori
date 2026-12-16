@@ -17,6 +17,7 @@ import { Editor } from "./editor";
 import type { CalcLine } from "./types";
 import { V2Chrome } from "./v2";
 import { FormatToolbar } from "./format-toolbar";
+import { BoardView, createEmptyBoard, isBoardContent } from "./board";
 import { applyAppearance } from "./appearance";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
@@ -147,9 +148,67 @@ const editor = new Editor(editorRoot, {
 
 new FormatToolbar(editor);
 
+let activeBoard = false;
+
+function followRenamedNote(oldName: string, nextName: string): void {
+  if (oldName === nextName) return;
+  if (activeName === oldName) activeName = nextName;
+  const tabIndex = openTabs.indexOf(oldName);
+  if (tabIndex !== -1) openTabs[tabIndex] = nextName;
+  openTabs = Array.from(new Set(openTabs));
+  notes = notes.map((note) =>
+    note.name === oldName ? { ...note, name: nextName } : note,
+  );
+  persistTabs();
+  renderTabs();
+}
+
+const board = new BoardView(editorRoot, {
+  assetUrl: (relative) => assetUrl(relative),
+  save: async (name, content) => {
+    const result = await api.saveNote(name, content);
+    if (result.name !== name) followRenamedNote(name, result.name);
+    return result;
+  },
+  onSaveState: (state) => {
+    if (state === "saving") setSaveState(t("saving"), "saving");
+    else if (state === "saved") setSaveState(t("saved"), "saved");
+    else setSaveState(t("saveFailed"), "error");
+  },
+  onChange: () => {
+    renderTabs();
+    window.dispatchEvent(new CustomEvent("nori:input"));
+  },
+  onSaved: (name) => {
+    const note = notes.find((item) => item.name === name);
+    if (note) note.modified_ms = Date.now();
+    renderTabs();
+  },
+  showToast: (message, tone, duration) => showToast(message, tone, duration),
+});
+
+async function createBoardFromUi(): Promise<void> {
+  try {
+    await flushSave();
+    const title = t("boardUntitled");
+    const meta = await api.createNote(title);
+    const switchResult = await api.switchNote(meta.name);
+    const heading = (switchResult.note || meta.name).replace(/\.md$/i, "");
+    const content = createEmptyBoard(heading);
+    const saved = await api.saveNote(switchResult.note, content);
+    notes = await api.listNotes();
+    applyNote(saved.name, content, switchResult.temp_remaining_secs);
+    renderNotesCount();
+    board.focus();
+  } catch (error) {
+    showToast(String(error), "danger");
+  }
+}
+
 chrome = new V2Chrome({
   editor,
   createNote: () => void createNoteFromUi(),
+  createBoard: () => void createBoardFromUi(),
   openNote: () => openExternalFile(),
   saveAs: () => saveNoteAs(),
   insertSketch: () => {
@@ -179,7 +238,8 @@ async function openExternalFile(): Promise<void> {
     notes = result.notes;
     applyNote(result.note, result.content, result.temp_remaining_secs);
     renderNotesCount();
-    editor.focus();
+    if (activeBoard) board.focus();
+    else editor.focus();
     showToast(t("noteOpened"), "success");
   } catch (error) {
     showToast(String(error), "danger", 3200);
@@ -280,6 +340,7 @@ function persistTabs(): void {
 }
 
 function isDirty(): boolean {
+  if (activeBoard) return board.isDirty();
   return editor.value !== lastSavedValue;
 }
 
@@ -896,6 +957,7 @@ function flushSave(): Promise<void> {
     window.clearTimeout(saveTimer);
     saveTimer = undefined;
   }
+  if (activeBoard) return board.flush();
   return saveNow();
 }
 
@@ -905,10 +967,31 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
     openTabs.push(name);
     persistTabs();
   }
-  editor.setValue(content);
-  lastSavedValue = content;
+  if (saveTimer) {
+    window.clearTimeout(saveTimer);
+    saveTimer = undefined;
+  }
+  saveQueued = false;
   tempRemaining = tempSecs;
   renderTemp();
+  if (isBoardContent(content)) {
+    activeBoard = true;
+    editorRoot.classList.add("board-active");
+    board.open(name, content);
+    setSaveState(t("saved"), "saved");
+    footerLn.textContent = "—";
+    footerWords.textContent = `0 ${t("footerWords", { n: "" }).trim()}`;
+    footerChars.textContent = `0 ${t("footerChars", { n: "" }).trim()}`;
+    renderTabs();
+    return;
+  }
+  if (activeBoard) {
+    activeBoard = false;
+    board.close();
+    editorRoot.classList.remove("board-active");
+  }
+  editor.setValue(content);
+  lastSavedValue = content;
   setSaveState(t("saved"), "saved");
   editor.setCalcLines([]);
   scheduleCalc();
@@ -920,7 +1003,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
 }
 
 async function refreshActiveIfClean(name: string): Promise<void> {
-  if (name !== activeName || editor.value !== lastSavedValue) return;
+  if (name !== activeName || isDirty()) return;
   const result = await api.switchNote(name);
   notes = result.notes;
   applyNote(result.note, result.content, result.temp_remaining_secs);
@@ -929,7 +1012,8 @@ async function refreshActiveIfClean(name: string): Promise<void> {
 
 async function loadNote(name: string): Promise<void> {
   if (name === activeName) {
-    editor.focus();
+    if (activeBoard) board.focus();
+    else editor.focus();
     return;
   }
   await flushSave();
@@ -937,7 +1021,8 @@ async function loadNote(name: string): Promise<void> {
   notes = result.notes;
   applyNote(result.note, result.content, result.temp_remaining_secs);
   renderNotesCount();
-  editor.focus();
+  if (activeBoard) board.focus();
+  else editor.focus();
 }
 
 function reconcileTabs(): void {
@@ -1056,11 +1141,22 @@ async function initialize(): Promise<void> {
       saveTimer = undefined;
     }
     saveQueued = false;
-    editor.setValue(content);
-    lastSavedValue = content;
-    setSaveState(t("saved"), "saved");
-    editor.setCalcLines([]);
-    scheduleCalc();
+    if (isBoardContent(content)) {
+      activeBoard = true;
+      editorRoot.classList.add("board-active");
+      board.open(note, content);
+    } else {
+      if (activeBoard) {
+        activeBoard = false;
+        board.close();
+        editorRoot.classList.remove("board-active");
+      }
+      editor.setValue(content);
+      lastSavedValue = content;
+      setSaveState(t("saved"), "saved");
+      editor.setCalcLines([]);
+      scheduleCalc();
+    }
     try {
       notes = await api.listNotes();
       renderNotesCount();
@@ -1082,7 +1178,8 @@ async function initialize(): Promise<void> {
   // Native drag & drop from Finder and image paste from NSPasteboard.
   await getCurrentWebview().onDragDropEvent((event) => {
     if (event.payload.type === "drop") {
-      void importDroppedImages(event.payload.paths);
+      if (activeBoard) void board.importDroppedFiles(event.payload.paths);
+      else void importDroppedImages(event.payload.paths);
     }
   });
 
@@ -1122,6 +1219,7 @@ async function initialize(): Promise<void> {
   }, 30_000);
 
   window.addEventListener("focus", () => {
+    if (activeBoard) return;
     const tag = document.activeElement?.tagName;
     if (!tag || tag === "BODY" || tag === "TEXTAREA") {
       editor.focus();
@@ -1193,6 +1291,11 @@ async function initialize(): Promise<void> {
       void flushSave();
       return;
     }
+    if (meta && event.shiftKey && event.code === "KeyB") {
+      event.preventDefault();
+      void createBoardFromUi();
+      return;
+    }
     if (meta && event.code === "KeyN" && !event.shiftKey) {
       event.preventDefault();
       void createNoteFromUi();
@@ -1214,6 +1317,7 @@ declare global {
       getActive: () => string;
       loadNote: (name: string) => Promise<void>;
       createNote: (title?: string) => Promise<void>;
+      createBoard: () => Promise<void>;
       flushSave: () => Promise<void>;
       refreshNotes: () => Promise<NoteMeta[]>;
       reloadActive: () => Promise<void>;
@@ -1240,8 +1344,10 @@ window.__nori = {
     notes = result.notes;
     applyNote(result.note, result.content, result.temp_remaining_secs);
     renderNotesCount();
-    editor.focus();
+    if (activeBoard) board.focus();
+    else editor.focus();
   },
+  createBoard: createBoardFromUi,
   flushSave,
   refreshNotes: async () => {
     notes = await api.listNotes();

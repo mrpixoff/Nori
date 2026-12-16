@@ -223,29 +223,12 @@ export function openSettings(): void {
               ).join("")}
             </div>
           </div>
-          <div class="tray-row appearance-row">
+          <div class="tray-row appearance-row paper-shade-row">
             <div class="hotkey-label">
-              <span class="hotkey-action">${t("darkShadeLabel")}</span>
-              <span class="hotkey-description">${t("darkShadeHint")}</span>
+              <span class="hotkey-action">${t("paperShadeLabel")}</span>
+              <span class="hotkey-description">${t("paperShadeHint")}</span>
             </div>
-            <div class="shade-picker" id="dark-shade" role="group" aria-label="${t("darkShadeLabel")}">
-              ${DARK_SHADES.map(
-                (item) =>
-                  `<button type="button" class="shade-swatch" data-dark-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
-              ).join("")}
-            </div>
-          </div>
-          <div class="tray-row appearance-row">
-            <div class="hotkey-label">
-              <span class="hotkey-action">${t("lightShadeLabel")}</span>
-              <span class="hotkey-description">${t("lightShadeHint")}</span>
-            </div>
-            <div class="shade-picker" id="light-shade" role="group" aria-label="${t("lightShadeLabel")}">
-              ${LIGHT_SHADES.map(
-                (item) =>
-                  `<button type="button" class="shade-swatch light" data-light-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}"><span></span></button>`,
-              ).join("")}
-            </div>
+            <div class="paper-shades" id="paper-shades" role="group" aria-label="${t("paperShadeLabel")}"></div>
           </div>
         </section>
 
@@ -390,8 +373,7 @@ export function openSettings(): void {
     const autoDeleteEl = panel.querySelector<HTMLElement>("#auto-delete")!;
     const themeEl = panel.querySelector<HTMLElement>("#theme")!;
     const accentEl = panel.querySelector<HTMLElement>("#accent")!;
-    const darkShadeEl = panel.querySelector<HTMLElement>("#dark-shade")!;
-    const lightShadeEl = panel.querySelector<HTMLElement>("#light-shade")!;
+    const paperShadesEl = panel.querySelector<HTMLElement>("#paper-shades")!;
     const fontFamilyEl = panel.querySelector<HTMLElement>("#font-family")!;
     const saveButton = panel.querySelector<HTMLButtonElement>("#save-settings")!;
     const tabIndicator = panel.querySelector<HTMLElement>("#settings-tab-indicator")!;
@@ -421,6 +403,7 @@ export function openSettings(): void {
         if (!button) return;
         tabIndicator.style.width = `${button.offsetWidth}px`;
         tabIndicator.style.transform = `translateX(${button.offsetLeft}px)`;
+        schedulePillSync();
       });
     };
 
@@ -434,6 +417,48 @@ export function openSettings(): void {
         }
       });
     }
+
+    const resolvedTheme = (): "dark" | "light" => {
+      if (appearance.theme === "light" || appearance.theme === "dark") {
+        return appearance.theme;
+      }
+      return window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light";
+    };
+
+    const renderPaperShades = (): void => {
+      const dark = resolvedTheme() === "dark";
+      const items = dark ? DARK_SHADES : LIGHT_SHADES;
+      const selected = dark ? appearance.dark_shade : appearance.light_shade;
+      paperShadesEl.innerHTML = items
+        .map(
+          (item) => `
+            <button type="button" class="paper-card${item.id === selected ? " active" : ""}" data-paper-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}" aria-pressed="${item.id === selected}">
+              <span class="paper-card-preview"><i></i><i></i></span>
+              <span class="paper-card-name">${t(item.labelKey)}</span>
+            </button>`,
+        )
+        .join("");
+    };
+
+    paperShadesEl.addEventListener("click", (event) => {
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+        "[data-paper-shade]",
+      );
+      if (!button?.dataset.paperShade) return;
+      const id = button.dataset.paperShade;
+      if (resolvedTheme() === "dark") {
+        appearance.dark_shade = (DARK_SHADES.some((item) => item.id === id)
+          ? id
+          : "graphite") as DarkShade;
+      } else {
+        appearance.light_shade = (LIGHT_SHADES.some((item) => item.id === id)
+          ? id
+          : "paper") as LightShade;
+      }
+      previewAppearance();
+    });
 
     const renderAppearance = (): void => {
       for (const button of Array.from(
@@ -450,20 +475,7 @@ export function openSettings(): void {
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       }
-      for (const button of Array.from(
-        darkShadeEl.querySelectorAll<HTMLButtonElement>("button"),
-      )) {
-        const active = button.dataset.darkShade === appearance.dark_shade;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      }
-      for (const button of Array.from(
-        lightShadeEl.querySelectorAll<HTMLButtonElement>("button"),
-      )) {
-        const active = button.dataset.lightShade === appearance.light_shade;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      }
+      renderPaperShades();
       for (const button of Array.from(
         fontFamilyEl.querySelectorAll<HTMLButtonElement>("button"),
       )) {
@@ -479,9 +491,51 @@ export function openSettings(): void {
       );
     };
 
+    const pillReady = new WeakSet<HTMLElement>();
+    const syncSegmentedPills = (): void => {
+      for (const seg of Array.from(
+        panel.querySelectorAll<HTMLElement>(".segmented"),
+      )) {
+        let pill = seg.querySelector<HTMLElement>(".segmented-pill");
+        if (!pill) {
+          pill = document.createElement("span");
+          pill.className = "segmented-pill";
+          pill.setAttribute("aria-hidden", "true");
+          seg.prepend(pill);
+          seg.classList.add("has-pill");
+        }
+        const active = seg.querySelector<HTMLButtonElement>("button.active");
+        if (!active) {
+          pill.style.opacity = "0";
+          continue;
+        }
+        pill.style.opacity = "1";
+        pill.style.width = `${active.offsetWidth}px`;
+        pill.style.height = `${active.offsetHeight}px`;
+        pill.style.transform = `translateX(${active.offsetLeft}px)`;
+        pill.style.top = `${active.offsetTop}px`;
+        if (!pillReady.has(seg)) {
+          pillReady.add(seg);
+          requestAnimationFrame(() => {
+            if (seg.isConnected) seg.classList.add("pill-ready");
+          });
+        }
+      }
+    };
+
+    const schedulePillSync = (): void => {
+      requestAnimationFrame(syncSegmentedPills);
+    };
+
+    panel.addEventListener("click", () => schedulePillSync(), true);
+    window.addEventListener("resize", schedulePillSync);
+    const pillResizeObserver = new ResizeObserver(() => schedulePillSync());
+    pillResizeObserver.observe(panel);
+
     const previewAppearance = (): void => {
       renderAppearance();
       applyAppearance(appearance);
+      schedulePillSync();
     };
 
     for (const button of Array.from(
@@ -514,38 +568,6 @@ export function openSettings(): void {
     }
 
     for (const button of Array.from(
-      darkShadeEl.querySelectorAll<HTMLButtonElement>("button"),
-    )) {
-      button.addEventListener("click", () => {
-        const shade = button.dataset.darkShade;
-        if (
-          shade === "midnight" ||
-          shade === "warm_charcoal" ||
-          shade === "black"
-        ) {
-          appearance.dark_shade = shade;
-        } else {
-          appearance.dark_shade = "graphite";
-        }
-        previewAppearance();
-      });
-    }
-
-    for (const button of Array.from(
-      lightShadeEl.querySelectorAll<HTMLButtonElement>("button"),
-    )) {
-      button.addEventListener("click", () => {
-        const shade = button.dataset.lightShade;
-        if (shade === "white" || shade === "sage" || shade === "mist") {
-          appearance.light_shade = shade;
-        } else {
-          appearance.light_shade = "paper";
-        }
-        previewAppearance();
-      });
-    }
-
-    for (const button of Array.from(
       fontFamilyEl.querySelectorAll<HTMLButtonElement>("button"),
     )) {
       button.addEventListener("click", () => {
@@ -565,6 +587,7 @@ export function openSettings(): void {
     });
     renderAppearance();
     applyAppearance(appearance);
+    schedulePillSync();
 
     const renderTrayMode = (): void => {
       for (const button of Array.from(
