@@ -685,6 +685,24 @@ fn import_board_pdf(state: State<'_, AppState>, path: String) -> Result<Vec<Stri
         .save_board_pdf(std::path::Path::new(&path))
 }
 
+/// Import board image bytes from a native file input into `.board-assets/`.
+#[tauri::command]
+fn import_board_image_bytes(
+    state: State<'_, AppState>,
+    bytes: Vec<u8>,
+) -> Result<String, String> {
+    state.notes.save_board_image_bytes(&bytes)
+}
+
+/// Rasterize board PDF bytes from a native file input into board images.
+#[tauri::command]
+fn import_board_pdf_bytes(
+    state: State<'_, AppState>,
+    bytes: Vec<u8>,
+) -> Result<Vec<String>, String> {
+    state.notes.save_board_pdf_bytes(&bytes)
+}
+
 #[tauri::command]
 fn delete_board_asset(state: State<'_, AppState>, path: String) -> Result<(), String> {
     state.notes.delete_board_asset(&path)
@@ -1001,6 +1019,8 @@ pub fn run() {
             save_board_clipboard_image,
             import_board_image,
             import_board_pdf,
+            import_board_image_bytes,
+            import_board_pdf_bytes,
             delete_board_asset,
             pick_board_files,
             export_board_png,

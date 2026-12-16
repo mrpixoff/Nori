@@ -612,6 +612,62 @@ impl NotesStore {
         Ok(rel)
     }
 
+    /// Import image bytes picked through a browser file input. PNG bytes are
+    /// stored as-is; JPEG/WebP/GIF are converted to PNG through `sips`.
+    pub fn save_board_image_bytes(&self, bytes: &[u8]) -> Result<String, String> {
+        if bytes.is_empty() {
+            return Err("empty image".into());
+        }
+        let is_png = bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+        if is_png {
+            return self.save_board_asset_bytes(bytes, "png");
+        }
+        let ext = if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            Some("jpg")
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some("gif")
+        } else if bytes.len() >= 12
+            && &bytes[0..4] == b"RIFF"
+            && &bytes[8..12] == b"WEBP"
+        {
+            Some("webp")
+        } else {
+            None
+        };
+        let Some(ext) = ext else {
+            return Err("unsupported image type".into());
+        };
+        let stamp = Utc::now().timestamp_nanos_opt().unwrap_or_else(|| Utc::now().timestamp_micros());
+        let temp = std::env::temp_dir().join(format!(
+            "nori-board-{}-{stamp}.{ext}",
+            std::process::id()
+        ));
+        fs::write(&temp, bytes).map_err(|e| format!("cannot save image: {e}"))?;
+        let result = self.save_board_image_file(&temp);
+        let _ = fs::remove_file(&temp);
+        result
+    }
+
+    /// Import PDF bytes picked through a browser file input by writing them to
+    /// a temporary file and rasterizing every page into `.board-assets/`.
+    pub fn save_board_pdf_bytes(&self, bytes: &[u8]) -> Result<Vec<String>, String> {
+        if bytes.is_empty() {
+            return Err("empty PDF".into());
+        }
+        if !bytes.starts_with(b"%PDF") {
+            return Err("not a PDF file".into());
+        }
+        let stamp = Utc::now().timestamp_nanos_opt().unwrap_or_else(|| Utc::now().timestamp_micros());
+        let temp = std::env::temp_dir().join(format!(
+            "nori-board-{}-{stamp}.pdf",
+            std::process::id()
+        ));
+        fs::write(&temp, bytes).map_err(|e| format!("cannot save PDF: {e}"))?;
+        let result = self.save_board_pdf(&temp);
+        let _ = fs::remove_file(&temp);
+        result
+    }
+
     /// Rasterize every PDF page into crisp PNGs stored in `.board-assets/`.
     #[cfg(target_os = "macos")]
     pub fn save_board_pdf(&self, source: &Path) -> Result<Vec<String>, String> {

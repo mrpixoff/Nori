@@ -226,6 +226,7 @@ export class BoardView {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly zoomValue: HTMLButtonElement;
   private readonly toolbar: HTMLElement;
+  private readonly fileInput: HTMLInputElement;
 
   private active = false;
   private name = "";
@@ -269,6 +270,7 @@ export class BoardView {
     this.root.tabIndex = 0;
     this.root.innerHTML = `
       <canvas class="board-canvas"></canvas>
+      <input type="file" class="board-file-input" accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" multiple />
       <div class="board-zoom" role="group" aria-label="${t("boardFit")}">
         <button type="button" class="board-zoom-btn" data-zoom="out" aria-label="Zoom out">−</button>
         <button type="button" class="board-zoom-value" data-zoom="reset" title="${t("boardZoomReset")}">100%</button>
@@ -324,6 +326,14 @@ export class BoardView {
     this.ctx = ctx;
     this.zoomValue = this.root.querySelector<HTMLButtonElement>(".board-zoom-value")!;
     this.toolbar = this.root.querySelector<HTMLElement>(".board-toolbar")!;
+    this.fileInput = this.root.querySelector<HTMLInputElement>(".board-file-input")!;
+
+    this.fileInput.addEventListener("change", () => {
+      const files = Array.from(this.fileInput.files ?? []);
+      this.fileInput.value = "";
+      if (files.length > 0) void this.addBrowserFiles(files);
+    });
+    this.toolbar.addEventListener("pointerdown", (event) => event.stopPropagation());
 
     this.bindCanvas();
     this.bindToolbar();
@@ -1410,6 +1420,41 @@ export class BoardView {
     }
   }
 
+  private async addBrowserFiles(files: File[]): Promise<void> {
+    const rels: string[] = [];
+    let failed = false;
+    for (const file of files) {
+      try {
+        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        const name = file.name.toLowerCase();
+        const type = file.type.toLowerCase();
+        if (type === "application/pdf" || name.endsWith(".pdf")) {
+          const pages = await api.importBoardPdfBytes(bytes);
+          rels.push(...pages);
+        } else if (
+          type.startsWith("image/") ||
+          /\.(png|jpe?g|webp|gif)$/.test(name)
+        ) {
+          rels.push(await api.importBoardImageBytes(bytes));
+        } else {
+          failed = true;
+          this.options.showToast(t("boardImageUnsupported"), "danger");
+        }
+      } catch (error) {
+        failed = true;
+        this.options.showToast(String(error), "danger", 3200);
+      }
+    }
+    if (rels.length > 0) {
+      for (let index = 0; index < rels.length; index += 1) {
+        await this.placeImage(rels[index], index, rels.length);
+      }
+      this.options.showToast(t("boardImageInserted"), "success");
+    } else if (!failed) {
+      this.options.showToast(t("boardImageUnsupported"), "danger");
+    }
+  }
+
   private async placeImage(src: string, index: number, total: number): Promise<void> {
     const img = await this.loadImage(src);
     const naturalW = img?.naturalWidth || 900;
@@ -1558,6 +1603,7 @@ export class BoardView {
 
   private bindToolbar(): void {
     this.toolbar.addEventListener("click", (event) => {
+      event.stopPropagation();
       const target = event.target as HTMLElement;
       const toolButton = target.closest<HTMLButtonElement>("[data-tool]");
       if (toolButton?.dataset.tool) {
@@ -1584,8 +1630,11 @@ export class BoardView {
       const action = actionButton.dataset.action;
       if (action === "undo") this.undo();
       else if (action === "redo") this.redo();
-      else if (action === "insert") void this.pickFiles();
-      else if (action === "export") void this.exportPng();
+      else if (action === "insert") {
+        this.fileInput.value = "";
+        this.fileInput.click();
+        return;
+      } else if (action === "export") void this.exportPng();
       else if (action === "grid") {
         this.grid = !this.grid;
         this.syncGridToggle();
@@ -1607,6 +1656,7 @@ export class BoardView {
     });
 
     const zoom = this.root.querySelector<HTMLElement>(".board-zoom")!;
+    zoom.addEventListener("pointerdown", (event) => event.stopPropagation());
     zoom.addEventListener("click", (event) => {
       const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
         "[data-zoom]",
@@ -1641,16 +1691,6 @@ export class BoardView {
     if (!toggle) return;
     toggle.classList.toggle("on", this.grid);
     toggle.setAttribute("aria-checked", String(this.grid));
-  }
-
-  private async pickFiles(): Promise<void> {
-    try {
-      const paths = await api.pickBoardFiles();
-      if (paths.length === 0) return;
-      await this.addPaths(paths);
-    } catch (error) {
-      this.options.showToast(String(error), "danger", 3200);
-    }
   }
 
   private async exportPng(): Promise<void> {

@@ -148,6 +148,18 @@ export class V2Chrome {
     this.setMenuOpen(force ?? !this.menuOpen);
   }
 
+  setBoardActive(active: boolean): void {
+    for (const item of Array.from(
+      this.menu.querySelectorAll<HTMLButtonElement>(".nori-menu-item"),
+    )) {
+      const action = item.dataset.action;
+      if (action !== "sketch" && action !== "search") continue;
+      item.disabled = active;
+      item.classList.toggle("disabled", active);
+      item.setAttribute("aria-disabled", String(active));
+    }
+  }
+
   closeMenu(): void {
     if (this.menuOpen) this.setMenuOpen(false);
   }
@@ -205,7 +217,7 @@ export class V2Chrome {
       const item = (event.target as HTMLElement).closest<HTMLButtonElement>(
         ".nori-menu-item",
       );
-      if (!item) return;
+      if (!item || item.disabled) return;
       event.preventDefault();
       event.stopPropagation();
       const action = item.dataset.action;

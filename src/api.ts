@@ -75,6 +75,10 @@ export const api = {
   saveBoardClipboardImage: () => invoke<string | null>("save_board_clipboard_image"),
   importBoardImage: (path: string) => invoke<string>("import_board_image", { path }),
   importBoardPdf: (path: string) => invoke<string[]>("import_board_pdf", { path }),
+  importBoardImageBytes: (bytes: number[]) =>
+    invoke<string>("import_board_image_bytes", { bytes }),
+  importBoardPdfBytes: (bytes: number[]) =>
+    invoke<string[]>("import_board_pdf_bytes", { bytes }),
   deleteBoardAsset: (path: string) => invoke<void>("delete_board_asset", { path }),
   pickBoardFiles: () => invoke<string[]>("pick_board_files"),
   exportBoardPng: (name: string, bytes: number[]) =>

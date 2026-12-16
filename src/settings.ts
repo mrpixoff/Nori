@@ -228,7 +228,7 @@ export function openSettings(): void {
               <span class="hotkey-action">${t("paperShadeLabel")}</span>
               <span class="hotkey-description">${t("paperShadeHint")}</span>
             </div>
-            <div class="paper-shades" id="paper-shades" role="group" aria-label="${t("paperShadeLabel")}"></div>
+            <div class="segmented segmented-wide paper-shades" id="paper-shades" role="group" aria-label="${t("paperShadeLabel")}"></div>
           </div>
         </section>
 
@@ -448,14 +448,28 @@ export function openSettings(): void {
       const dark = resolvedTheme() === "dark";
       const items = dark ? DARK_SHADES : LIGHT_SHADES;
       const selected = dark ? appearance.dark_shade : appearance.light_shade;
-      paperShadesEl.innerHTML = items
-        .map(
-          (item) => `
-            <button type="button" class="paper-swatch${item.id === selected ? " active" : ""}" data-paper-shade="${item.id}" style="--swatch:${item.color}" aria-label="${t(item.labelKey)}" title="${t(item.labelKey)}" aria-pressed="${item.id === selected}">
-              <span></span>
+      const existing = Array.from(
+        paperShadesEl.querySelectorAll<HTMLButtonElement>("[data-paper-shade]"),
+      );
+      const sameItems =
+        existing.length === items.length &&
+        existing.every((button, index) => button.dataset.paperShade === items[index].id);
+      if (!sameItems) {
+        paperShadesEl.innerHTML = items
+          .map(
+            (item) => `
+            <button type="button" class="paper-shade-option${item.id === selected ? " active" : ""}" data-paper-shade="${item.id}" title="${t(item.labelKey)}" aria-label="${t(item.labelKey)}" aria-pressed="${item.id === selected}">
+              ${t(item.labelKey)}
             </button>`,
-        )
-        .join("");
+          )
+          .join("");
+        return;
+      }
+      for (const button of existing) {
+        const active = button.dataset.paperShade === selected;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
     };
 
     paperShadesEl.addEventListener("click", (event) => {

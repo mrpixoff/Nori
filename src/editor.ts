@@ -1,10 +1,14 @@
 import { t } from "./i18n";
 import {
+  getLineFormatState,
   mapMarkdownToVisible,
   mapVisibleToMarkdown,
+  mergeFormatStates,
   parseInline,
   renderInline,
   serializeInline,
+  setLineInlineFormat,
+  type InlineFormatState,
 } from "./inline-format";
 import type { CalcLine } from "./types";
 import {
@@ -219,254 +223,112 @@ export class Editor {
 
   /** Wrap the selection in a persistent text color span or highlighter mark. */
   formatColor(color: string, highlight: boolean): void {
-    this.applyInlineFormat(highlight ? "highlight" : "color", color, highlight);
+    this.applyInlineFormat(highlight ? "highlight" : "color", color);
   }
 
   private applyInlineFormat(
     kind: "bold" | "italic" | "underline" | "strike" | "code" | "color" | "highlight",
     color?: string,
-    highlight = false,
   ): void {
     if (!this.canFormatSelection()) return;
     const geometry = this.selectionGeometry();
     if (!geometry) return;
-
-    const startLine = geometry.startLine;
-    const endLine = geometry.endLine;
-    const startVis = geometry.startVis;
-    const endVis = geometry.endVis;
-
-    const targets = this.buildFormatTargets(geometry);
-    if (targets.length === 0) return;
-
+    const ranges = this.lineRangesForSelection(geometry);
+    if (ranges.length === 0) return;
+    const lines = this.model.split("\n");
+    let state: InlineFormatState | null = null;
+    for (const range of ranges) {
+      const part = getLineFormatState(
+        lines[range.line] ?? "",
+        range.start,
+        range.end,
+      );
+      state = state ? mergeFormatStates(state, part) : part;
+    }
+    const remove =
+      kind === "color"
+        ? Boolean(state?.color && state.colorValue === color)
+        : kind === "highlight"
+          ? Boolean(state?.highlight && state.highlightValue === color)
+          : Boolean(state?.[kind]);
     const beforeModel = this.model;
     const caretBefore = this.caretToOffset(
       this.getSelectionInfo() ?? this.lastCaret,
     );
-
-    const matchesKind = (element: HTMLElement): boolean => {
-      const tag = element.tagName.toLowerCase();
-      switch (kind) {
-        case "bold":
-          return (
-            tag === "strong" ||
-            tag === "b" ||
-            /^(bold|bolder|[6-9]00)$/.test(element.style.fontWeight)
-          );
-        case "italic":
-          return (
-            tag === "em" ||
-            tag === "i" ||
-            element.style.fontStyle === "italic" ||
-            element.style.fontStyle === "oblique"
-          );
-        case "underline":
-          return (
-            tag === "u" ||
-            (element.style.textDecorationLine || element.style.textDecoration).includes(
-              "underline",
-            )
-          );
-        case "strike":
-          return (
-            tag === "s" ||
-            tag === "strike" ||
-            tag === "del" ||
-            (element.style.textDecorationLine || element.style.textDecoration).includes(
-              "line-through",
-            )
-          );
-        case "code":
-          return tag === "code";
-        case "color":
-          return (
-            tag === "span" &&
-            Boolean(element.dataset.color || element.style.color)
-          );
-        case "highlight":
-          return (
-            tag === "mark" ||
-            (tag === "span" &&
-              Boolean(element.dataset.bg || element.style.backgroundColor))
-          );
-      }
-    };
-
-    const matchesSameValue = (element: HTMLElement): boolean => {
-      if (!matchesKind(element)) return false;
-      if (kind === "color" && color) {
-        return (
-          element.dataset.color === color ||
-          element.style.color === color
-        );
-      }
-      if (kind === "highlight" && color) {
-        return (
-          element.dataset.bg === color ||
-          element.style.backgroundColor === color
-        );
-      }
-      return true;
-    };
-
-    // Clicking the active format on a selection that sits entirely inside one
-    // matching wrapper removes it; otherwise the whole selection is wrapped
-    // (any older wrappers of the same kind are unwrapped first).
-    const toggleOff =
-      targets.length === 1 &&
-      this.rangeInsideMatching(
-        targets[0].range,
-        targets[0].lineEl,
-        matchesSameValue,
+    let changed = false;
+    for (const range of ranges) {
+      const current = lines[range.line] ?? "";
+      const next = setLineInlineFormat(
+        current,
+        range.start,
+        range.end,
+        kind,
+        color,
+        remove,
       );
-
-    for (const target of targets) {
-      if (toggleOff) {
-        this.removeFormatFromRange(
-          target.range,
-          target.lineEl,
-          matchesKind,
-          matchesSameValue,
-        );
-        continue;
+      if (next !== current) {
+        lines[range.line] = next;
+        changed = true;
       }
-      const fragment = target.range.extractContents();
-      this.unwrapMatching(fragment, matchesKind);
-      const wrapper = this.createFormatWrapper(kind, color, highlight);
-      wrapper.appendChild(fragment);
-      target.range.insertNode(wrapper);
     }
-
-    const next = this.serialize();
-    if (next !== beforeModel) {
-      this.pushUndo(beforeModel, caretBefore);
-      this.model = next;
-    }
+    if (!changed) return;
+    this.pushUndo(beforeModel, caretBefore);
+    this.model = lines.join("\n");
     this.editingSketchLine = null;
     this.render(null, null);
-    this.restoreVisibleSelection(startLine, startVis, endLine, endVis);
+    this.restoreVisibleSelection(
+      geometry.startLine,
+      geometry.startVis,
+      geometry.endLine,
+      geometry.endVis,
+    );
     this.updateFocusClass();
     this.options.onInput(this.model);
     this.updateCursorLine();
   }
 
-  private createFormatWrapper(
-    kind: "bold" | "italic" | "underline" | "strike" | "code" | "color" | "highlight",
-    color?: string,
-    highlight = false,
-  ): HTMLElement {
-    const tag =
-      kind === "bold"
-        ? "strong"
-        : kind === "italic"
-          ? "em"
-          : kind === "underline"
-            ? "u"
-            : kind === "strike"
-              ? "s"
-              : kind === "code"
-                ? "code"
-                : kind === "highlight"
-                  ? "mark"
-                  : "span";
-    const element = document.createElement(tag);
-    if (kind === "code") {
-      element.className = "md-code";
-    } else if (kind === "color" && color) {
-      if (highlight) {
-        element.dataset.bg = color;
-        element.style.backgroundColor = color;
-      } else {
-        element.dataset.color = color;
-        element.style.color = color;
-      }
-    } else if (kind === "highlight" && color) {
-      element.dataset.bg = color;
-      element.style.backgroundColor = color;
-    }
-    return element;
-  }
-
-  private removeFormatFromRange(
-    range: Range,
-    lineEl: HTMLElement,
-    matchesKind: (element: HTMLElement) => boolean,
-    matchesValue: (element: HTMLElement) => boolean,
-  ): void {
-    let node: Node | null = range.commonAncestorContainer;
-    if (node.nodeType === Node.TEXT_NODE) node = node.parentElement;
-    let ancestor: HTMLElement | null = null;
-    let element = node as HTMLElement | null;
-    while (element && element !== lineEl) {
-      if (matchesValue(element)) {
-        ancestor = element;
-        break;
-      }
-      element = element.parentElement;
-    }
-    if (!ancestor || !ancestor.parentNode) {
-      const fragment = range.extractContents();
-      this.unwrapMatching(fragment, matchesKind);
-      range.insertNode(fragment);
-      return;
-    }
-    const parent = ancestor.parentNode;
-    const before = document.createRange();
-    before.selectNodeContents(ancestor);
-    before.setEnd(range.startContainer, range.startOffset);
-    const after = document.createRange();
-    after.selectNodeContents(ancestor);
-    after.setStart(range.endContainer, range.endOffset);
-    const hasBefore = before.toString().length > 0;
-    const hasAfter = after.toString().length > 0;
-    const beforeFrag = before.cloneContents();
-    const afterFrag = after.cloneContents();
-    const selectedFrag = range.extractContents();
-    this.unwrapMatching(selectedFrag, matchesKind);
-    const replacement = document.createDocumentFragment();
-    const cloneWrapper = (fragment: DocumentFragment): HTMLElement => {
-      const clone = ancestor!.cloneNode(false) as HTMLElement;
-      clone.appendChild(fragment);
-      return clone;
-    };
-    if (hasBefore) replacement.appendChild(cloneWrapper(beforeFrag));
-    replacement.appendChild(selectedFrag);
-    if (hasAfter) replacement.appendChild(cloneWrapper(afterFrag));
-    parent.replaceChild(replacement, ancestor);
-  }
-
-  private unwrapMatching(
-    parent: Node,
-    matcher: (element: HTMLElement) => boolean,
-  ): void {
-    for (const child of Array.from(parent.childNodes)) {
-      if (child.nodeType !== Node.ELEMENT_NODE) continue;
-      const element = child as HTMLElement;
-      if (matcher(element)) {
-        this.unwrapMatching(element, matcher);
-        while (element.firstChild) {
-          parent.insertBefore(element.firstChild, element);
-        }
-        parent.removeChild(element);
-      } else {
-        this.unwrapMatching(element, matcher);
+  private lineRangesForSelection(geometry: {
+    startLine: number;
+    endLine: number;
+    startVis: number;
+    endVis: number;
+  }): Array<{ line: number; start: number; end: number }> {
+    const { startLine, endLine, startVis, endVis } = geometry;
+    const lines = this.model.split("\n");
+    const ranges: Array<{ line: number; start: number; end: number }> = [];
+    for (let index = startLine; index <= endLine; index += 1) {
+      const text = lines[index] ?? "";
+      const visibleLength = parseInline(text).visibleLength;
+      const start = index === startLine ? startVis : 0;
+      const end = index === endLine ? endVis : visibleLength;
+      const clampedStart = Math.min(Math.max(0, start), visibleLength);
+      const clampedEnd = Math.min(Math.max(0, end), visibleLength);
+      if (clampedEnd > clampedStart) {
+        ranges.push({
+          line: index,
+          start: clampedStart,
+          end: clampedEnd,
+        });
       }
     }
+    return ranges;
   }
 
-  private rangeInsideMatching(
-    range: Range,
-    lineEl: HTMLElement,
-    matcher: (element: HTMLElement) => boolean,
-  ): boolean {
-    let node: Node | null = range.commonAncestorContainer;
-    if (node.nodeType === Node.TEXT_NODE) node = node.parentElement;
-    let element = node as HTMLElement | null;
-    while (element && element !== lineEl) {
-      if (matcher(element)) return true;
-      element = element.parentElement;
+  /** Intersected formatting state of the current non-collapsed selection. */
+  selectionFormatState(): InlineFormatState | null {
+    const geometry = this.selectionGeometry();
+    if (!geometry) return null;
+    const lines = this.model.split("\n");
+    let state: InlineFormatState | null = null;
+    for (const range of this.lineRangesForSelection(geometry)) {
+      const part = getLineFormatState(
+        lines[range.line] ?? "",
+        range.start,
+        range.end,
+      );
+      state = state ? mergeFormatStates(state, part) : part;
     }
-    return false;
+    return state;
   }
 
   private selectionGeometry(): {
@@ -522,51 +384,6 @@ export class Editor {
       return 0;
     }
     return pre.toString().length;
-  }
-
-  private buildFormatTargets(geometry: {
-    range: Range;
-    startEl: HTMLElement;
-    endEl: HTMLElement;
-    startLine: number;
-    endLine: number;
-    startVis: number;
-    endVis: number;
-  }): Array<{ range: Range; lineEl: HTMLElement; lineIndex: number }> {
-    const targets: Array<{ range: Range; lineEl: HTMLElement; lineIndex: number }> =
-      [];
-    const { range, startEl, endEl, startLine, endLine, startVis, endVis } =
-      geometry;
-    if (startLine === endLine) {
-      if (endVis > startVis) {
-        const target = document.createRange();
-        target.setStart(range.startContainer, range.startOffset);
-        target.setEnd(range.endContainer, range.endOffset);
-        targets.push({ range: target, lineEl: startEl, lineIndex: startLine });
-      }
-      return targets;
-    }
-    const startLength = startEl.textContent?.length ?? 0;
-    if (startVis < startLength) {
-      const target = document.createRange();
-      target.setStart(range.startContainer, range.startOffset);
-      target.setEnd(startEl, startEl.childNodes.length);
-      targets.push({ range: target, lineEl: startEl, lineIndex: startLine });
-    }
-    for (let index = startLine + 1; index < endLine; index += 1) {
-      const lineEl = this.textarea.children[index] as HTMLElement | undefined;
-      if (!lineEl || (lineEl.textContent?.length ?? 0) === 0) continue;
-      const target = document.createRange();
-      target.selectNodeContents(lineEl);
-      targets.push({ range: target, lineEl, lineIndex: index });
-    }
-    if (endVis > 0) {
-      const target = document.createRange();
-      target.setStart(endEl, 0);
-      target.setEnd(range.endContainer, range.endOffset);
-      targets.push({ range: target, lineEl: endEl, lineIndex: endLine });
-    }
-    return targets;
   }
 
   private restoreVisibleSelection(

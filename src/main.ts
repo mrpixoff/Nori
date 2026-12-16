@@ -977,6 +977,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
   if (isBoardContent(content)) {
     activeBoard = true;
     editorRoot.classList.add("board-active");
+    chrome?.setBoardActive(true);
     board.open(name, content);
     setSaveState(t("saved"), "saved");
     footerLn.textContent = "—";
@@ -989,6 +990,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
     activeBoard = false;
     board.close();
     editorRoot.classList.remove("board-active");
+    chrome?.setBoardActive(false);
   }
   editor.setValue(content);
   lastSavedValue = content;
@@ -1144,12 +1146,14 @@ async function initialize(): Promise<void> {
     if (isBoardContent(content)) {
       activeBoard = true;
       editorRoot.classList.add("board-active");
+      chrome?.setBoardActive(true);
       board.open(note, content);
     } else {
       if (activeBoard) {
         activeBoard = false;
         board.close();
         editorRoot.classList.remove("board-active");
+        chrome?.setBoardActive(false);
       }
       editor.setValue(content);
       lastSavedValue = content;

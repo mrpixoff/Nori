@@ -1,4 +1,5 @@
 import type { Editor } from "./editor";
+import type { InlineFormatState } from "./inline-format";
 import { t } from "./i18n";
 
 interface ColorChoice {
@@ -204,6 +205,70 @@ export class FormatToolbar {
     this.element.style.top = below ? `${rect.bottom + 10}px` : `${rect.top - 8}px`;
     this.element.classList.add("visible");
     this.visible = true;
+    const state = this.editor.selectionFormatState();
+    if (state) this.syncActive(state);
+  }
+
+  private syncActive(state: InlineFormatState): void {
+    for (const button of Array.from(
+      this.element.querySelectorAll<HTMLButtonElement>("[data-format]"),
+    )) {
+      const kind = button.dataset.format;
+      if (
+        kind !== "bold" &&
+        kind !== "italic" &&
+        kind !== "underline" &&
+        kind !== "strike" &&
+        kind !== "code"
+      ) {
+        continue;
+      }
+      const active = state[kind];
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    const same = (a: string | null, b: string): boolean =>
+      Boolean(
+        a &&
+          a.replace(/\s+/g, "").toLowerCase() ===
+            b.replace(/\s+/g, "").toLowerCase(),
+      );
+    const textTrigger = this.element.querySelector<HTMLButtonElement>(
+      '[data-palette-toggle="text"]',
+    );
+    if (textTrigger) {
+      textTrigger.classList.toggle("active", state.color);
+      textTrigger.setAttribute("aria-pressed", String(state.color));
+    }
+    const highlightTrigger = this.element.querySelector<HTMLButtonElement>(
+      '[data-palette-toggle="highlight"]',
+    );
+    if (highlightTrigger) {
+      highlightTrigger.classList.toggle("active", state.highlight);
+      highlightTrigger.setAttribute("aria-pressed", String(state.highlight));
+    }
+    for (const swatch of Array.from(
+      this.element.querySelectorAll<HTMLButtonElement>("[data-text-color]"),
+    )) {
+      const choice = TEXT_COLORS.find(
+        (entry) => entry.id === swatch.dataset.textColor,
+      );
+      const active = Boolean(choice && same(state.colorValue, choice.value));
+      swatch.classList.toggle("active", active);
+      swatch.setAttribute("aria-pressed", String(active));
+    }
+    for (const swatch of Array.from(
+      this.element.querySelectorAll<HTMLButtonElement>("[data-highlight-color]"),
+    )) {
+      const choice = HIGHLIGHTS.find(
+        (entry) => entry.id === swatch.dataset.highlightColor,
+      );
+      const active = Boolean(
+        choice && same(state.highlightValue, choice.value),
+      );
+      swatch.classList.toggle("active", active);
+      swatch.setAttribute("aria-pressed", String(active));
+    }
   }
 
   private hide(): void {
