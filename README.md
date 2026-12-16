@@ -22,9 +22,18 @@ Most note apps are places you have to remember to visit. Nori is the other kind:
 
 It is a Tauri 2 app with a small vanilla TypeScript frontend and native Rust modules: `fend-core` for math, `whisper-rs` for speech, Apple Vision for OCR, ScreenCaptureKit and `cpal` for audio.
 
-<p align="center">
-  <img src="docs/banners/section-write.svg" alt="Write without leaving the keyboard" width="100%" />
-</p>
+### What's New in v0.2.0
+
+Compared with v0.1.0, this release is a full visual and functional refresh:
+
+- **New interface and `N` menu.** A native macOS redesign with a single `N` menu for every action, a compact toolbar and refreshed typography.
+- **Light warm-paper and dark graphite themes.** Paper, White, Sage and Mist in light mode; Graphite, Navy, Charcoal and Black in dark mode, plus five accent colors and three editor fonts.
+- **WYSIWYG formatting.** Bold, italic, underline, strikethrough, inline code, text color and highlighter, while notes stay readable Markdown files.
+- **Embedded sketches (`⌥⌘D`).** Draw on a dotted canvas with colors, stroke widths, an eraser and undo; sketches live inside the note and can be edited later.
+- **Infinite board (`⇧⌘B`).** Pen and marker, shapes, sticky notes, and photo/PDF import with every PDF page rasterized onto the board.
+- **Tab drag & drop.** Reorder tabs by dragging, with rename, hide and delete in the context menu.
+- **Three-tab settings.** Appearance, Hotkeys, and Speech & notes, with an instant EN | RU language switch.
+- **New native app icon.** A crisp new `N` icon built for macOS.
 
 ### A real editor, not a plain Markdown box
 
@@ -37,10 +46,6 @@ Notes are still `.md` files in `~/Documents/Nori`, so nothing is trapped in a da
 - Live math still works as you type. A line like `1240 * 0.18 + 260` gets its answer in the mint gutter on the right. Click the answer or press `Tab` to insert it.
 - Images paste with `⌘V` and land in `~/Documents/Nori/Assets/` with a compact preview.
 
-<p align="center">
-  <img src="docs/banners/section-arrange.svg" alt="A board that stays out of the way" width="100%" />
-</p>
-
 ### An infinite board for the messy part of a project
 
 Not every thought wants to be a list. Press `⇧⌘B` or pick **New board** from the `N` menu and you get an endless dotted canvas:
@@ -51,10 +56,6 @@ Not every thought wants to be a list. Press `⇧⌘B` or pick **New board** from
 - Pan with two fingers or hold `Space`, zoom with `⌘+` / `⌘-`, and press `⌘0` to fit everything on screen.
 - Boards are saved as Markdown files too, with their objects and `.board-assets/` sitting next to the note. Export the whole board as PNG whenever you need to share it.
 
-<p align="center">
-  <img src="docs/banners/section-capture.svg" alt="Catch the words before they vanish" width="100%" />
-</p>
-
 ### The things you would otherwise lose
 
 - **Call recording + Whisper transcripts.** `⇧⌘R` mixes system audio and your microphone, saves a 16 kHz mono WAV, and transcribes locally with Whisper. Audio never leaves the Mac. The model downloads once on first use, then works offline and is unloaded from RAM after each job.
@@ -64,10 +65,6 @@ Not every thought wants to be a list. Press `⇧⌘B` or pick **New board** from
 - **Smart Clip.** `⇧⌘C` grabs the current selection from the app behind Nori (plus the browser URL and time) and appends it to the active note. Your clipboard is restored afterwards.
 - **Instant OCR.** `⇧⌘S` hides Nori, lets you select a screen region, runs Apple Vision on it and appends the recognized text with a timestamp.
 - **Command palette.** `⌘K` searches note titles and full contents and runs every action. It closes before the command starts, so Smart Clip and OCR target the app behind Nori, not Nori itself. `⌘F` searches inside the current note without leaving it.
-
-<p align="center">
-  <img src="docs/banners/section-personalize.svg" alt="A desk that feels like yours" width="100%" />
-</p>
 
 ### Three tabs, plain controls
 
@@ -200,7 +197,20 @@ MIT — see [LICENSE](LICENSE).
 
 Внутри Tauri 2, небольшой фронтенд на чистом TypeScript и нативные модули на Rust: `fend-core` для вычислений, `whisper-rs` для речи, Apple Vision для OCR, ScreenCaptureKit и `cpal` для звука.
 
-### Что нового в 0.2.0
+### Что нового в v0.2.0
+
+По сравнению с v0.1.0 это большое обновление интерфейса и возможностей:
+
+- **Новый интерфейс и меню `N`.** Нативный редизайн под macOS: единое меню `N` для всех действий, компактная панель инструментов и обновлённая типографика. Вкладки теперь можно перетаскивать мышью.
+- **Светлая «тёплая бумага» и тёмный графит.** «Бумага», «Белый», «Шалфей» и «Туман» в светлой теме; «Графит», «Синий», «Уголь» и «Чёрный» в тёмной, плюс пять акцентных цветов и три шрифта редактора.
+- **WYSIWYG-форматирование.** Жирный, курсив, подчёркивание, зачёркивание, моноширинный код, цвет текста и маркер — при этом заметки остаются читаемыми Markdown-файлами.
+- **Встроенные скетчи (`⌥⌘D`).** Точечный холст с цветами, толщиной линии, ластиком и отменой; рисунок хранится внутри заметки и открывается для правки.
+- **Бесконечная доска (`⇧⌘B`).** Перо и маркер, фигуры, стикеры, импорт фото и PDF с раскладкой всех страниц PDF по доске.
+- **Перетаскивание вкладок.** Вкладки меняются местами перетаскиванием, а переименование, скрытие и удаление доступны в контекстном меню.
+- **Настройки на трёх вкладках.** «Внешний вид», «Горячие клавиши» и «Речь и заметки» с мгновенным переключением EN | RU.
+- **Новая нативная иконка приложения.** Чёткая новая иконка `N`, созданная для macOS.
+
+Подробности по каждой возможности — ниже.
 
 **Редактор с WYSIWYG-форматированием.** Заметки по-прежнему остаются обычными `.md`-файлами в `~/Documents/Nori`, но работать с ними стало приятнее:
 
