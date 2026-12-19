@@ -64,7 +64,7 @@ fn build_menu(app: &AppHandle, language: Language) -> Result<Menu<tauri::Wry>, S
         "ocr",
         text.ocr,
         true,
-        Some("CmdOrCtrl+Shift+S"),
+        Some("Alt+Shift+S"),
     )
     .map_err(|e| e.to_string())?;
     let settings = MenuItem::with_id(app, "settings", text.settings, true, Some("CmdOrCtrl+,"))
@@ -128,7 +128,13 @@ pub fn setup(app: &AppHandle) -> Result<(), String> {
                 crate::show_main_window(app);
                 let _ = app.emit("nori://open-settings", ());
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                // Let the frontend flush unsaved editor/board state first; the
+                // `quit_app` command then stops capture and exits.
+                if app.emit("nori://quit-requested", ()).is_err() {
+                    app.exit(0);
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(move |_tray, event| {

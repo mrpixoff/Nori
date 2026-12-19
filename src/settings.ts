@@ -32,7 +32,7 @@ const DEFAULTS: Record<ActionKey, { accelerator: string; pretty: string }> = {
   record: { accelerator: "CommandOrControl+Shift+KeyR", pretty: "⇧⌘R" },
   ghost: { accelerator: "CommandOrControl+Shift+KeyG", pretty: "⇧⌘G" },
   clip: { accelerator: "CommandOrControl+Shift+KeyC", pretty: "⇧⌘C" },
-  ocr: { accelerator: "CommandOrControl+Shift+KeyS", pretty: "⇧⌘S" },
+  ocr: { accelerator: "Alt+Shift+KeyS", pretty: "⌥⇧S" },
 };
 
 const DEFAULT_APPEARANCE: Appearance = {

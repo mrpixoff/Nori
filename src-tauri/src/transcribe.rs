@@ -8,9 +8,12 @@ use crate::macos_native::{emit_toast_pub, NOTE_UPDATED_EVENT, RECORDING_EVENT};
 use crate::AppState;
 use chrono::Local;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, Manager};
 use whisper_rs::{
     FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperError,
@@ -22,6 +25,69 @@ pub const TRANSCRIPTION_EVENT: &str = "nori://transcription";
 /// Default model used when the config does not name an absolute path.
 pub const DEFAULT_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 const MODEL_BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
+/// Published SHA-256 digests for the whisper.cpp models Nori can download.
+const MODEL_SHA256: &[(&str, &str)] = &[
+    (
+        "ggml-large-v3-turbo-q5_0.bin",
+        "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+    ),
+    (
+        "ggml-small.bin",
+        "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+    ),
+    (
+        "ggml-base.bin",
+        "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    ),
+    (
+        "ggml-medium.bin",
+        "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+    ),
+];
+static MODEL_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+pub fn expected_model_sha256(file_name: &str) -> Option<&'static str> {
+    MODEL_SHA256
+        .iter()
+        .find(|(name, _)| *name == file_name)
+        .map(|(_, digest)| *digest)
+}
+
+pub fn sha256_hex_file(path: &Path) -> Result<String, String> {
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    Ok(out)
+}
+
+pub fn sha256_matches_file(path: &Path, expected: &str) -> Result<bool, String> {
+    Ok(sha256_hex_file(path)?.eq_ignore_ascii_case(expected))
+}
+
+fn unique_model_temp(path: &Path, file_name: &str) -> PathBuf {
+    let sequence = MODEL_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    path.with_file_name(format!(
+        ".{file_name}.{}.{}.download",
+        std::process::id(),
+        sequence
+    ))
+}
 
 pub fn cache_root() -> Result<PathBuf, String> {
     let home = dirs::home_dir().ok_or_else(|| "cannot locate home directory".to_string())?;
@@ -168,8 +234,11 @@ fn ensure_model(app: &AppHandle, model: &str) -> Result<PathBuf, String> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(DEFAULT_MODEL);
+    let expected_sha256 = expected_model_sha256(file_name).ok_or_else(|| {
+        format!("No integrity checksum is registered for Whisper model {file_name}; refusing to download it.")
+    })?;
     let url = format!("{MODEL_BASE_URL}/{file_name}");
-    let temp = path.with_extension("download");
+    let temp = unique_model_temp(&path, file_name);
     let _ = fs::remove_file(&temp);
     let language = crate::i18n::language(app);
     let download_message = if language.is_ru() {
@@ -209,6 +278,12 @@ fn ensure_model(app: &AppHandle, model: &str) -> Result<PathBuf, String> {
         return Err(format!(
             "Whisper model download failed. Check your connection or put {file_name} in {}",
             path.parent().map(|p| p.display().to_string()).unwrap_or_default()
+        ));
+    }
+    if !sha256_matches_file(&temp, expected_sha256)? {
+        let _ = fs::remove_file(&temp);
+        return Err(format!(
+            "Whisper model {file_name} failed its SHA-256 integrity check and was discarded"
         ));
     }
     fs::rename(&temp, &path).map_err(|e| format!("cannot store model: {e}"))?;
@@ -344,15 +419,23 @@ pub fn transcribe_and_append(
     // longer resident once this function continues.
 
     let block = format_transcript(&lines, &captured_at, &audio_name);
+    crate::macos_native::flush_frontend(app)?;
     let state = app.state::<AppState>();
     let existing = state.notes.read(&note)?;
+    if crate::notes::is_board_content(&existing) {
+        return Err(
+            "The recording target is an infinite board; transcripts can only be added to a regular note."
+                .into(),
+        );
+    }
     let next = crate::macos_native::append_block(&existing, &block);
-    state.notes.save(&note, &next)?;
-    let _ = app.emit(NOTE_UPDATED_EVENT, note.clone());
+    let saved = state.notes.save(&note, &next)?;
+    let final_note = saved.name;
+    let _ = app.emit(NOTE_UPDATED_EVENT, final_note.clone());
     let _ = app.emit(
         TRANSCRIPTION_EVENT,
         json!({
-            "note": note,
+            "note": final_note,
             "lines": lines.len(),
             "text": block,
             "audio": audio_name,
@@ -508,5 +591,34 @@ mod tests {
         let nested = model_path("../../etc/passwd").unwrap();
         assert!(nested.ends_with("passwd"));
         assert!(!nested.to_string_lossy().contains(".."));
+    }
+
+    #[test]
+    fn has_sha256_for_bundled_model_downloads_and_verifies_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("abc.bin");
+        fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            sha256_hex_file(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert!(sha256_matches_file(
+            &path,
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        )
+        .unwrap());
+        assert!(!sha256_matches_file(&path, &"0".repeat(64)).unwrap());
+
+        for model in [DEFAULT_MODEL, "ggml-small.bin", "ggml-base.bin", "ggml-medium.bin"] {
+            let digest = expected_model_sha256(model).unwrap();
+            assert_eq!(digest.len(), 64);
+            assert!(digest.chars().all(|ch| ch.is_ascii_hexdigit()));
+        }
+        assert!(expected_model_sha256("unknown.bin").is_none());
+
+        let target = dir.path().join("ggml-base.bin");
+        let first = unique_model_temp(&target, "ggml-base.bin");
+        let second = unique_model_temp(&target, "ggml-base.bin");
+        assert_ne!(first, second);
     }
 }

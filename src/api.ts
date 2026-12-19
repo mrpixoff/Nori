@@ -86,6 +86,8 @@ export const api = {
   openExternalNote: () => invoke<SwitchResult | null>("open_external_note"),
   exportNoteAs: (name: string, content: string) =>
     invoke<string | null>("export_note_as", { name, content }),
+  nativeInsertReady: (id: number, error: string | null = null) =>
+    invoke<void>("native_insert_ready", { id, error }),
 };
 
 export function onFocusEditor(handler: () => void): Promise<UnlistenFn> {
@@ -153,4 +155,16 @@ export function onGhostChanged(
   return listen<GhostStatus>("nori://ghost-changed", (event) =>
     handler(event.payload),
   );
+}
+
+export function onNativeInsertPrepare(
+  handler: (id: number) => void,
+): Promise<UnlistenFn> {
+  return listen<{ id: number }>("nori://native-insert-prepare", (event) =>
+    handler(event.payload.id),
+  );
+}
+
+export function onQuitRequested(handler: () => void): Promise<UnlistenFn> {
+  return listen("nori://quit-requested", () => handler());
 }

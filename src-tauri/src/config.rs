@@ -1,9 +1,12 @@
 //! Persistent Nori configuration (`~/.config/nori/config.json`).
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const CONFIG_DIR_NAME: &str = "nori";
 pub const CONFIG_FILE_NAME: &str = "config.json";
@@ -13,7 +16,9 @@ pub const MAX_GHOST_OPACITY: f64 = 0.95;
 pub const DEFAULT_WHISPER_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 pub const SMALL_WHISPER_MODEL: &str = "ggml-small.bin";
 pub const LEGACY_WHISPER_MODEL: &str = "ggml-base.bin";
-pub const CONFIG_VERSION: u32 = 8;
+pub const LEGACY_OCR_HOTKEY: &str = "CommandOrControl+Shift+KeyS";
+pub const DEFAULT_OCR_HOTKEY: &str = "Alt+Shift+KeyS";
+pub const CONFIG_VERSION: u32 = 9;
 pub const AUTO_DELETE_CHOICES: [u32; 4] = [0, 7, 14, 30];
 
 /// Appearance preference persisted in config.json.
@@ -255,7 +260,7 @@ impl Default for Hotkeys {
             record: "CommandOrControl+Shift+KeyR".into(),
             ghost: "CommandOrControl+Shift+KeyG".into(),
             clip: "CommandOrControl+Shift+KeyC".into(),
-            ocr: "CommandOrControl+Shift+KeyS".into(),
+            ocr: DEFAULT_OCR_HOTKEY.into(),
         }
     }
 }
@@ -389,6 +394,11 @@ impl NoriConfig {
             {
                 self.whisper_model = DEFAULT_WHISPER_MODEL.into();
             }
+            // v0.2.0 shipped OCR on ⌘⇧S, which collides with Save As in the
+            // app's own shortcut handling. Move the old default to ⌥⇧S once.
+            if self.hotkeys.ocr == LEGACY_OCR_HOTKEY {
+                self.hotkeys.ocr = DEFAULT_OCR_HOTKEY.into();
+            }
             self.version = CONFIG_VERSION;
         }
         if self.whisper_model.trim().is_empty() {
@@ -487,14 +497,40 @@ pub fn config_path() -> Result<PathBuf, String> {
     Ok(current.join(CONFIG_FILE_NAME))
 }
 
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PATH_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+
+fn path_lock(path: &Path) -> Arc<Mutex<()>> {
+    let key = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_default()
+            .join(path)
+    };
+    let locks = PATH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = locks.lock().unwrap_or_else(|error| error.into_inner());
+    guard
+        .entry(key)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone()
+}
+
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let lock = path_lock(path);
+    let _locked = lock.lock().unwrap_or_else(|error| error.into_inner());
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("nori.tmp");
-    let tmp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let sequence = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        sequence
+    ));
     fs::write(&tmp, bytes)?;
     match fs::rename(&tmp, path) {
         Ok(()) => Ok(()),
@@ -803,5 +839,66 @@ mod tests {
             hotkeys.set(action, format!("Alt+Shift+Key{}", action.key().chars().next().unwrap().to_ascii_uppercase()));
             assert_eq!(hotkeys.get(action), format!("Alt+Shift+Key{}", action.key().chars().next().unwrap().to_ascii_uppercase()));
         }
+    }
+
+    #[test]
+    fn migrates_legacy_ocr_default_without_touching_custom_shortcuts() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("config.json");
+        let legacy = serde_json::json!({
+            "version": 8,
+            "hotkeys": {
+                "toggle": "Alt+Space",
+                "record": "CommandOrControl+Shift+KeyR",
+                "ghost": "CommandOrControl+Shift+KeyG",
+                "clip": "CommandOrControl+Shift+KeyC",
+                "ocr": LEGACY_OCR_HOTKEY
+            },
+            "ghost_opacity": 0.45
+        });
+        fs::write(&path, legacy.to_string()).unwrap();
+        let config = NoriConfig::load_from(&path).unwrap();
+        assert_eq!(config.version, CONFIG_VERSION);
+        assert_eq!(config.hotkeys.ocr, DEFAULT_OCR_HOTKEY);
+        assert_eq!(DEFAULT_OCR_HOTKEY, "Alt+Shift+KeyS");
+        assert_eq!(NoriConfig::load_from(&path).unwrap().hotkeys.ocr, DEFAULT_OCR_HOTKEY);
+
+        let mut custom = NoriConfig::default();
+        custom.version = 8;
+        custom.hotkeys.ocr = "CommandOrControl+Alt+KeyO".into();
+        custom.normalize();
+        assert_eq!(custom.hotkeys.ocr, "CommandOrControl+Alt+KeyO");
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_never_collide_or_leave_temp_files() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("notes").join("Concurrent.md");
+        let mut handles = Vec::new();
+        for index in 0..8 {
+            let target = path.clone();
+            handles.push(std::thread::spawn(move || {
+                let payload = format!("# Note {index}\n{}", "x".repeat(20_000));
+                for _ in 0..10 {
+                    atomic_write(&target, payload.as_bytes()).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let final_content = fs::read_to_string(&path).unwrap();
+        assert!(final_content.starts_with("# Note "));
+        let leftovers = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".tmp")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
     }
 }

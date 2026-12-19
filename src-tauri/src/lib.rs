@@ -576,7 +576,14 @@ fn toggle_window(app: AppHandle) {
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    // Stop audio capture and save whatever was recorded before shutting down.
+    audio::stop_recording_for_quit(&app);
     app.exit(0);
+}
+
+#[tauri::command]
+fn native_insert_ready(id: u64, error: Option<String>) {
+    macos_native::complete_frontend_flush(id, error);
 }
 
 #[tauri::command]
@@ -590,12 +597,12 @@ fn ghost_status(app: AppHandle) -> Result<macos_native::GhostStatus, String> {
 }
 
 #[tauri::command]
-fn smart_clip(app: AppHandle) -> Result<String, String> {
+async fn smart_clip(app: AppHandle) -> Result<String, String> {
     macos_native::smart_clip_impl(&app)
 }
 
 #[tauri::command]
-fn ocr_to_note(app: AppHandle) -> Result<String, String> {
+async fn ocr_to_note(app: AppHandle) -> Result<String, String> {
     macos_native::ocr_impl(&app)
 }
 
@@ -830,7 +837,7 @@ pub fn toggle_main_window(app: &AppHandle) {
     }
 }
 
-fn persist_active_note(state: &AppState) {
+pub(crate) fn persist_active_note(state: &AppState) {
     let active = state.active_note.lock().ok().and_then(|v| v.clone());
     let Ok(mut config) = state.config.lock() else {
         return;
@@ -852,7 +859,7 @@ fn persist_active_note(state: &AppState) {
 
 /// Apply a small change to the persisted tab state without disturbing the
 /// rest of the config. Failures are silent: the frontend also syncs tabs.
-fn mutate_tabs(state: &AppState, change: impl FnOnce(&mut NoriConfig)) {
+pub(crate) fn mutate_tabs(state: &AppState, change: impl FnOnce(&mut NoriConfig)) {
     let Ok(mut config) = state.config.lock() else {
         return;
     };
@@ -1010,6 +1017,7 @@ pub fn run() {
             show_window,
             toggle_window,
             quit_app,
+            native_insert_ready,
             open_notes_folder,
             open_external_note,
             export_note_as,

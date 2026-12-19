@@ -63,7 +63,7 @@ Not every thought wants to be a list. Press `⇧⌘B` or pick **New board** from
   - **Small** (466 MB) is faster and lighter.
 - **Ghost Overlay.** `⇧⌘G` fades Nori and lets clicks pass through it, so it can sit above a full-screen call as a teleprompter or cheat sheet. Adjust opacity in Settings.
 - **Smart Clip.** `⇧⌘C` grabs the current selection from the app behind Nori (plus the browser URL and time) and appends it to the active note. Your clipboard is restored afterwards.
-- **Instant OCR.** `⇧⌘S` hides Nori, lets you select a screen region, runs Apple Vision on it and appends the recognized text with a timestamp.
+- **Instant OCR.** `⌥⇧S` hides Nori, lets you select a screen region, runs Apple Vision on it and appends the recognized text with a timestamp.
 - **Command palette.** `⌘K` searches note titles and full contents and runs every action. It closes before the command starts, so Smart Clip and OCR target the app behind Nori, not Nori itself. `⌘F` searches inside the current note without leaving it.
 
 ### Three tabs, plain controls
@@ -123,7 +123,7 @@ If macOS still complains, open **System Settings → Privacy & Security**, scrol
 | Bold / Italic / Underline | `⌘B` / `⌘I` / `⌘U` | Applies to the current selection |
 | Start / stop recording | `⇧⌘R` | System audio + microphone |
 | Smart Clip | `⇧⌘C` | Quotes the frontmost app into the active note |
-| OCR a screen region | `⇧⌘S` | Apple Vision, appended with a timestamp |
+| OCR a screen region | `⌥⇧S` | Apple Vision, appended with a timestamp |
 | Ghost overlay | `⇧⌘G` | Fade the window and pass clicks through |
 | Settings | `⌘,` | Appearance, hotkeys, speech and notes |
 | Board fit / zoom | `⌘0` / `⌘+` / `⌘-` | While a board is open |
@@ -158,7 +158,7 @@ Requirements: macOS 13+, Node.js 20+, Rust, Xcode or Command Line Tools, and `cm
 ```bash
 npm install
 npm run build              # type-check + production frontend
-cd src-tauri && cargo test # Rust unit tests (86 passing)
+cd src-tauri && cargo test # Rust unit tests (93 passing)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 
@@ -238,7 +238,7 @@ MIT — see [LICENSE](LICENSE).
 
 - **Ghost Overlay.** `⇧⌘G` делает окно полупрозрачным и пропускает клики, поэтому Nori можно держать поверх полноэкранного созвона как суфлёр или шпаргалку.
 - **Smart Clip.** `⇧⌘C` забирает выделение из приложения позади Nori вместе с URL браузера и временем и аккуратно дописывает в текущую заметку. Буфер обмена возвращается на место.
-- **Instant OCR.** `⇧⌘S` прячет Nori, даёт выделить область экрана, распознаёт текст через Apple Vision и добавляет его с отметкой времени.
+- **Instant OCR.** `⌥⇧S` прячет Nori, даёт выделить область экрана, распознаёт текст через Apple Vision и добавляет его с отметкой времени.
 - **Палитра команд.** `⌘K` ищет по названиям и содержимому заметок и запускает любые действия. Палитра закрывается до старта команды, поэтому Smart Clip и OCR работают с приложением позади Nori. `⌘F` ищет по тексту текущей заметки.
 
 ### Настройки
@@ -298,7 +298,7 @@ Nori запускается скрытым. Нажмите `⌥Space`, чтоб�
 | Жирный / курсив / подчёркнутый | `⌘B` / `⌘I` / `⌘U` | Применяется к выделенному тексту |
 | Начать / остановить запись | `⇧⌘R` | Системный звук + микрофон |
 | Smart Clip | `⇧⌘C` | Цитата из активного приложения в заметку |
-| OCR области экрана | `⇧⌘S` | Apple Vision, с отметкой времени |
+| OCR области экрана | `⌥⇧S` | Apple Vision, с отметкой времени |
 | Режим призрака | `⇧⌘G` | Прозрачность и сквозные клики |
 | Настройки | `⌘,` | Внешний вид, клавиши, речь и заметки |
 | Вписать доску / масштаб | `⌘0` / `⌘+` / `⌘-` | Когда открыта доска |
@@ -333,7 +333,7 @@ Nori запускается скрытым. Нажмите `⌥Space`, чтоб�
 ```bash
 npm install
 npm run build              # проверка типов + production-сборка фронтенда
-cd src-tauri && cargo test # юнит-тесты Rust (86 проходят)
+cd src-tauri && cargo test # юнит-тесты Rust (93 проходят)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 

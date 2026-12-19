@@ -16,7 +16,10 @@ use serde::Serialize;
 use std::io::Write;
 #[cfg(not(target_os = "macos"))]
 use std::process::Stdio;
+use std::collections::HashMap;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
@@ -29,6 +32,62 @@ pub const NOTE_UPDATED_EVENT: &str = "nori://note-updated";
 /// Emitted after Smart Clip / OCR / transcription writes a note on disk. The
 /// payload contains the full file so the editor can replace stale buffer text.
 pub const NOTE_UPDATED_FROM_DISK_EVENT: &str = "nori://note-updated-from-disk";
+/// Emitted before a native insertion so the frontend can flush unsaved editor
+/// text (and autosave renames) before Rust reads the note from disk.
+pub const PREPARE_NATIVE_INSERT_EVENT: &str = "nori://native-insert-prepare";
+
+type FlushSender = std::sync::mpsc::Sender<Result<(), String>>;
+static PREPARE_COUNTER: AtomicU64 = AtomicU64::new(1);
+static PREPARE_WAITERS: OnceLock<Mutex<HashMap<u64, FlushSender>>> = OnceLock::new();
+
+fn prepare_waiters() -> &'static Mutex<HashMap<u64, FlushSender>> {
+    PREPARE_WAITERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Called from the frontend after `flushSave()` completes (or fails) for a
+/// pending native insertion request.
+pub fn complete_frontend_flush(id: u64, error: Option<String>) {
+    let sender = prepare_waiters()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
+    if let Some(sender) = sender {
+        let result = match error {
+            Some(message) => Err(message),
+            None => Ok(()),
+        };
+        let _ = sender.send(result);
+    }
+}
+
+/// Ask the frontend to finish any debounced/queued save and wait for its ack.
+pub fn flush_frontend(app: &AppHandle) -> Result<(), String> {
+    if app.get_webview_window("main").is_none() {
+        return Ok(());
+    }
+    let id = PREPARE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    prepare_waiters()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(id, sender);
+    if let Err(error) = app.emit(PREPARE_NATIVE_INSERT_EVENT, serde_json::json!({ "id": id })) {
+        prepare_waiters()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&id);
+        return Err(format!("cannot ask the editor to save: {error}"));
+    }
+    let response = receiver.recv_timeout(Duration::from_secs(10));
+    prepare_waiters()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&id);
+    match response {
+        Ok(result) => result,
+        Err(_) => Err("The editor did not finish saving before the native action".into()),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GhostStatus {
@@ -796,25 +855,46 @@ pub fn smart_clip_source(app_name: &str, url: Option<&str>) -> String {
 }
 
 /// Append a block to a note file and verify the bytes really landed on disk.
-/// Kept free of Tauri types so tests can read the resulting `.md` directly.
+/// Returns `(final_name, content)`: the save can rename the note from its first
+/// `# heading`, just like a frontend autosave.
+pub fn append_to_note_disk_named(
+    store: &NotesStore,
+    name: &str,
+    block: &str,
+) -> Result<(String, String), String> {
+    let existing = store.read(name)?;
+    if crate::notes::is_board_content(&existing) {
+        return Err(
+            "This note is an infinite board. Open a regular note before inserting Markdown text."
+                .into(),
+        );
+    }
+    let next = append_block(&existing, block);
+    let saved = store.save(name, &next)?;
+    let final_name = saved.name;
+    let on_disk = store.read(&final_name)?;
+    if on_disk != next {
+        return Err(format!(
+            "note {final_name} was written but the file on disk does not match"
+        ));
+    }
+    Ok((final_name, on_disk))
+}
+
+/// Append a block and return the resulting file content (kept for tests).
+#[cfg(test)]
 pub fn append_to_note_disk(
     store: &NotesStore,
     name: &str,
     block: &str,
 ) -> Result<String, String> {
-    let existing = store.read(name)?;
-    let next = append_block(&existing, block);
-    store.save(name, &next)?;
-    let on_disk = store.read(name)?;
-    if on_disk != next {
-        return Err(format!(
-            "note {name} was written but the file on disk does not match"
-        ));
-    }
-    Ok(on_disk)
+    Ok(append_to_note_disk_named(store, name, block)?.1)
 }
 
 fn append_to_active_note(app: &AppHandle, block: &str) -> Result<(String, String), String> {
+    // Flush the debounced editor buffer first so we do not append to a stale
+    // file or clobber the user's latest keystrokes when the event comes back.
+    flush_frontend(app)?;
     let state = app.state::<AppState>();
     let name = state
         .active_note
@@ -822,15 +902,36 @@ fn append_to_active_note(app: &AppHandle, block: &str) -> Result<(String, String
         .map_err(|_| "active note state poisoned".to_string())?
         .clone()
         .ok_or_else(|| "no active note".to_string())?;
-    let content = append_to_note_disk(&state.notes, &name, block)?;
+    let (final_name, content) = append_to_note_disk_named(&state.notes, &name, block)?;
+    if final_name != name {
+        {
+            let mut active = state
+                .active_note
+                .lock()
+                .map_err(|_| "active note state poisoned".to_string())?;
+            if active.as_deref() == Some(name.as_str()) {
+                *active = Some(final_name.clone());
+            }
+        }
+        crate::persist_active_note(&state);
+        crate::mutate_tabs(&state, |config| {
+            if let Some(tab) = config.open_tabs.iter_mut().find(|tab| **tab == name) {
+                *tab = final_name.clone();
+            }
+            if config.active_tab.as_deref() == Some(name.as_str()) {
+                config.active_tab = Some(final_name.clone());
+            }
+        });
+        let _ = app.emit("nori://notes-changed", ());
+    }
     // The full text travels with the event so the frontend can replace its
     // editor buffer (and `lastSavedValue`) instead of racing the autosave.
     let _ = app.emit(
         NOTE_UPDATED_FROM_DISK_EVENT,
-        serde_json::json!({ "note": name, "content": content }),
+        serde_json::json!({ "note": final_name, "content": content }),
     );
-    let _ = app.emit(NOTE_UPDATED_EVENT, name.clone());
-    Ok((name, content))
+    let _ = app.emit(NOTE_UPDATED_EVENT, final_name.clone());
+    Ok((final_name, content))
 }
 
 pub fn emit_toast_pub(app: &AppHandle, message: &str, tone: &str) {
@@ -1158,5 +1259,25 @@ mod tests {
             escape_applescript("a \"quoted\" \\ path"),
             "a \\\"quoted\\\" \\\\ path"
         );
+    }
+
+    #[test]
+    fn native_appends_refuse_board_files_and_can_follow_renames() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NotesStore::new_with_meta(
+            dir.path().join("notes"),
+            dir.path().join("config").join("notes-meta.json"),
+        );
+        let board = "# Board\n<!-- nori-board:v1 -->\n{\"version\":1,\"nodes\":[],\"camera\":{\"x\":0,\"y\":0,\"scale\":1},\"grid\":true}\n";
+        store.save("Board.md", board).unwrap();
+        let error = append_to_note_disk_named(&store, "Board.md", "> quote").unwrap_err();
+        assert!(error.contains("board"));
+        assert_eq!(store.read("Board.md").unwrap(), board);
+
+        store.save("Inbox.md", "# Inbox\n\nBody\n").unwrap();
+        let (final_name, content) =
+            append_to_note_disk_named(&store, "Inbox.md", "> quote").unwrap();
+        assert_eq!(final_name, "Inbox.md");
+        assert!(content.contains("> quote"));
     }
 }

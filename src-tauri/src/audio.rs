@@ -54,6 +54,8 @@ pub struct RecordingData {
     pub mic: Vec<f32>,
     pub mic_rate: u32,
     pub duration: Duration,
+    /// Note active when recording started; later tab switches do not move it.
+    pub target_note: Option<String>,
 }
 
 pub struct Recorder {
@@ -66,6 +68,8 @@ pub struct Recorder {
     started: Instant,
     system_rate: Arc<AtomicU32>,
     mic_rate: Arc<AtomicU32>,
+    target_note: Option<String>,
+    microphone_error: Option<String>,
 }
 
 impl Recorder {
@@ -84,6 +88,7 @@ impl Recorder {
             mic,
             mic_rate: self.mic_rate.load(Ordering::Relaxed).max(8_000),
             duration,
+            target_note: self.target_note.take(),
         }
     }
 }
@@ -123,23 +128,40 @@ where
     }
 }
 
-/// Parse a ScreenCaptureKit audio sample buffer into mono f32 samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AudioSampleFormat {
+    bits: u16,
+    is_float: bool,
+    big_endian: bool,
+}
+
+/// Parse a ScreenCaptureKit audio sample buffer into mono f32 samples using
+/// the sample buffer's real Core Audio format description instead of guessing
+/// from the byte length.
 pub fn sck_mono(
     sample: &screencapturekit::cm::CMSampleBuffer,
 ) -> Option<(Vec<f32>, u32)> {
-    let rate = sample
-        .format_description()
-        .and_then(|description| description.audio_sample_rate())
-        .unwrap_or(TARGET_RATE as f64)
-        .round() as u32;
+    let description = sample.format_description()?;
+    let rate = description.audio_sample_rate()?.round() as u32;
+    let bits = description.audio_bits_per_channel()? as u16;
+    let channels_hint = description.audio_channel_count().unwrap_or(1).max(1) as usize;
+    let format = AudioSampleFormat {
+        bits,
+        is_float: description.audio_is_float(),
+        big_endian: description.audio_is_big_endian(),
+    };
     let list = sample.audio_buffer_list().ok()?;
     if list.num_buffers() == 0 {
         return None;
     }
     if list.num_buffers() == 1 {
         let buffer = list.get(0)?;
-        let channels = buffer.number_channels.max(1) as usize;
-        let samples = decode_samples(buffer.data());
+        let channels = if buffer.number_channels > 0 {
+            buffer.number_channels as usize
+        } else {
+            channels_hint
+        };
+        let samples = decode_samples(buffer.data(), format);
         if samples.is_empty() {
             return None;
         }
@@ -148,7 +170,7 @@ pub fn sck_mono(
 
     let mut channels: Vec<Vec<f32>> = Vec::with_capacity(list.num_buffers());
     for buffer in list.iter() {
-        let samples = decode_samples(buffer.data());
+        let samples = decode_samples(buffer.data(), format);
         if !samples.is_empty() {
             channels.push(samples);
         }
@@ -165,20 +187,91 @@ pub fn sck_mono(
     Some((mono, rate))
 }
 
-fn decode_samples(bytes: &[u8]) -> Vec<f32> {
-    if bytes.len() % 4 == 0 {
-        return bytes
+fn decode_samples(bytes: &[u8], format: AudioSampleFormat) -> Vec<f32> {
+    let sample_bytes = (format.bits / 8) as usize;
+    if sample_bytes == 0 || bytes.len() % sample_bytes != 0 {
+        return Vec::new();
+    }
+    match (format.is_float, format.bits) {
+        (true, 32) => bytes
             .chunks_exact(4)
-            .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-            .collect();
-    }
-    if bytes.len() % 2 == 0 {
-        return bytes
+            .map(|chunk| {
+                let raw = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                if format.big_endian {
+                    f32::from_be_bytes(raw)
+                } else {
+                    f32::from_le_bytes(raw)
+                }
+            })
+            .collect(),
+        (true, 64) => bytes
+            .chunks_exact(8)
+            .map(|chunk| {
+                let mut raw = [0u8; 8];
+                raw.copy_from_slice(chunk);
+                let value = if format.big_endian {
+                    f64::from_be_bytes(raw)
+                } else {
+                    f64::from_le_bytes(raw)
+                };
+                value as f32
+            })
+            .collect(),
+        (false, 16) => bytes
             .chunks_exact(2)
-            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / 32768.0)
-            .collect();
+            .map(|chunk| {
+                let raw = [chunk[0], chunk[1]];
+                let value = if format.big_endian {
+                    i16::from_be_bytes(raw)
+                } else {
+                    i16::from_le_bytes(raw)
+                };
+                value as f32 / 32768.0
+            })
+            .collect(),
+        (false, 24) => bytes
+            .chunks_exact(3)
+            .map(|chunk| {
+                let value = if format.big_endian {
+                    ((chunk[0] as i32) << 16) | ((chunk[1] as i32) << 8) | chunk[2] as i32
+                } else {
+                    ((chunk[2] as i32) << 16) | ((chunk[1] as i32) << 8) | chunk[0] as i32
+                };
+                let signed = if value & 0x80_0000 != 0 {
+                    value | !0xFF_FFFF
+                } else {
+                    value
+                };
+                signed as f32 / 8_388_608.0
+            })
+            .collect(),
+        (false, 32) => bytes
+            .chunks_exact(4)
+            .map(|chunk| {
+                let raw = [chunk[0], chunk[1], chunk[2], chunk[3]];
+                let value = if format.big_endian {
+                    i32::from_be_bytes(raw)
+                } else {
+                    i32::from_le_bytes(raw)
+                };
+                value as f32 / 2_147_483_648.0
+            })
+            .collect(),
+        (false, 64) => bytes
+            .chunks_exact(8)
+            .map(|chunk| {
+                let mut raw = [0u8; 8];
+                raw.copy_from_slice(chunk);
+                let value = if format.big_endian {
+                    i64::from_be_bytes(raw)
+                } else {
+                    i64::from_le_bytes(raw)
+                };
+                value as f64 as f32 / 9_223_372_036_854_775_808.0
+            })
+            .collect(),
+        _ => Vec::new(),
     }
-    Vec::new()
 }
 
 pub fn downmix_interleaved(samples: &[f32], channels: usize) -> Vec<f32> {
@@ -375,7 +468,11 @@ fn start_streams() -> Result<Recorder, String> {
         .start_capture()
         .map_err(|e| format!("cannot capture system audio: {e}"))?;
 
-    let mic_stream = start_microphone(Arc::clone(&mic), Arc::clone(&mic_rate), Arc::clone(&level));
+    let (mic_stream, microphone_error) =
+        match start_microphone(Arc::clone(&mic), Arc::clone(&mic_rate), Arc::clone(&level)) {
+            Ok(stream) => (Some(stream), None),
+            Err(error) => (None, Some(error)),
+        };
 
     Ok(Recorder {
         stream,
@@ -387,6 +484,8 @@ fn start_streams() -> Result<Recorder, String> {
         started: Instant::now(),
         system_rate,
         mic_rate,
+        target_note: None,
+        microphone_error,
     })
 }
 
@@ -394,11 +493,16 @@ fn start_microphone(
     buffer: Arc<Mutex<Vec<f32>>>,
     rate_holder: Arc<AtomicU32>,
     level: Arc<AtomicU32>,
-) -> Option<cpal::Stream> {    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+) -> Result<cpal::Stream, String> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
     let host = cpal::default_host();
-    let device = host.default_input_device()?;
-    let supported = device.default_input_config().ok()?;
+    let device = host
+        .default_input_device()
+        .ok_or_else(|| "no default input device".to_string())?;
+    let supported = device
+        .default_input_config()
+        .map_err(|error| format!("cannot read input format: {error}"))?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let channels = config.channels as usize;
@@ -442,23 +546,25 @@ fn start_microphone(
             err_fn,
             None,
         ),
-        _ => return None,
+        other => return Err(format!("unsupported input sample format: {other:?}")),
     }
-    .ok()?;
-    stream.play().ok()?;
-    Some(stream)
+    .map_err(|error| format!("cannot open microphone stream: {error}"))?;
+    stream
+        .play()
+        .map_err(|error| format!("cannot start microphone stream: {error}"))?;
+    Ok(stream)
 }
 
 /// Real permission probe: ask CoreAudio to open the default input stream. When
 /// macOS has granted microphone access this succeeds even if AVCaptureDevice
 /// still reports a stale authorization status.
 pub fn microphone_available() -> bool {
-    let stream = start_microphone(
+    start_microphone(
         Arc::new(Mutex::new(Vec::with_capacity(256))),
         Arc::new(AtomicU32::new(0)),
         Arc::new(AtomicU32::new(0)),
-    );
-    stream.is_some()
+    )
+    .is_ok()
 }
 
 fn emit_recording(app: &AppHandle, value: serde_json::Value) {
@@ -511,7 +617,27 @@ pub fn toggle_recording_impl(app: &AppHandle) -> Result<RecordState, String> {
         return finish_recording(app, data);
     }
 
-    let recorder = start_streams()?;
+    let target_note = state
+        .active_note
+        .lock()
+        .map_err(|_| "active note poisoned".to_string())?
+        .clone();
+    if let Some(name) = target_note.as_deref() {
+        if let Ok(existing) = state.notes.read(name) {
+            if crate::notes::is_board_content(&existing) {
+                let language = crate::i18n::language(app);
+                return Err(crate::i18n::tr(
+                    language,
+                    "Open a regular note before recording a call",
+                    "Откройте обычную заметку перед записью звонка",
+                )
+                .to_string());
+            }
+        }
+    }
+    let mut recorder = start_streams()?;
+    recorder.target_note = target_note;
+    let microphone_error = recorder.microphone_error.clone();
     let seconds = recorder.started.elapsed().as_secs();
     let flag = Arc::clone(&recorder.flag);
     let level = Arc::clone(&recorder.level);
@@ -528,6 +654,15 @@ pub fn toggle_recording_impl(app: &AppHandle) -> Result<RecordState, String> {
         app,
         json!({ "state": "recording", "seconds": seconds, "level": 0.2 }),
     );
+    if let Some(error) = microphone_error {
+        let language = crate::i18n::language(app);
+        let message = if language.is_ru() {
+            format!("Микрофон недоступен — записываем только системный звук ({error})")
+        } else {
+            format!("Microphone unavailable — recording system audio only ({error})")
+        };
+        emit_toast(app, &message, "danger");
+    }
     emit_toast(
         app,
         crate::i18n::tr(
@@ -585,10 +720,10 @@ fn finish_recording(app: &AppHandle, data: RecordingData) -> Result<RecordState,
     }
 
     let state = app.state::<AppState>();
-    let note = state
-        .active_note
-        .lock()
-        .map_err(|_| "active note poisoned".to_string())?
+    // The transcript belongs to the note that was active when recording
+    // started, even if the user switched tabs while the call was running.
+    let note = data
+        .target_note
         .clone()
         .ok_or_else(|| "no active note to hold the transcript".to_string())?;
     let output_dir = state.notes.root().join("Recordings");
@@ -668,6 +803,35 @@ fn finish_recording(app: &AppHandle, data: RecordingData) -> Result<RecordState,
 }
 
 /// Render a compact duration for status messages and tests.
+
+/// Synchronously stop capture and persist the raw audio during app quit so no
+/// recording thread is left running after the process exits.
+pub fn stop_recording_for_quit(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let existing = state
+        .recorder
+        .lock()
+        .ok()
+        .and_then(|mut guard| guard.take());
+    let Some(recorder) = existing else {
+        return;
+    };
+    let data = recorder.stop();
+    let system = resample_mono(&data.system, data.system_rate, TARGET_RATE);
+    let mic = resample_mono(&data.mic, data.mic_rate, TARGET_RATE);
+    let mixed = mix_tracks(&system, &mic);
+    if mixed.len() < TARGET_RATE as usize / 2 {
+        return;
+    }
+    let output_dir = state.notes.root().join("Recordings");
+    if std::fs::create_dir_all(&output_dir).is_err() {
+        return;
+    }
+    let file_name = format!("call-{}.wav", transcribe::file_stamp());
+    let _ = write_wav(&output_dir.join(file_name), &mixed, TARGET_RATE);
+    transcribe::prune_recordings(&output_dir);
+}
+
 pub fn format_duration(seconds: u64) -> String {
     let minutes = seconds / 60;
     let rest = seconds % 60;
@@ -767,4 +931,40 @@ mod tests {
         assert_eq!(format_duration(65), "01:05");
         assert_eq!(format_duration(3_661), "1:01:01");
     }
+    #[test]
+    fn decodes_audio_by_core_audio_format_not_buffer_length() {
+        // 16-bit stereo samples: 4 bytes per frame, a byte length divisible by
+        // 4 must still decode as PCM16 instead of being misread as f32.
+        let samples = [0i16, 16384, -16384, 32767];
+        let mut bytes = Vec::new();
+        for sample in samples {
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let format = AudioSampleFormat {
+            bits: 16,
+            is_float: false,
+            big_endian: false,
+        };
+        let decoded = decode_samples(&bytes, format);
+        assert_eq!(decoded.len(), 4);
+        assert!((decoded[0] - 0.0).abs() < 1e-6);
+        assert!((decoded[1] - 0.5).abs() < 1e-6);
+        assert!((decoded[2] + 0.5).abs() < 1e-6);
+        assert!((decoded[3] - 0.99997).abs() < 1e-3);
+
+        let mut float_bytes = Vec::new();
+        for sample in [0.25f32, -0.5f32] {
+            float_bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        let decoded_float = decode_samples(
+            &float_bytes,
+            AudioSampleFormat {
+                bits: 32,
+                is_float: true,
+                big_endian: false,
+            },
+        );
+        assert_eq!(decoded_float, vec![0.25, -0.5]);
+    }
+
 }

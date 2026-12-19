@@ -5,9 +5,11 @@ import {
   api,
   onFocusEditor,
   onGhostChanged,
+  onNativeInsertPrepare,
   onNotesChanged,
   onNoteUpdatedFromDisk,
   onOpenSettings,
+  onQuitRequested,
   onRecording,
   onToast,
   onTranscription,
@@ -22,7 +24,7 @@ import { applyAppearance } from "./appearance";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
 import { openSettings } from "./settings";
-import type { Bootstrap, NoteMeta, RecordingPayload } from "./types";
+import type { Bootstrap, NoteMeta, RecordingPayload, SaveResult } from "./types";
 import { showConfirm, showImage, showToast } from "./overlay";
 import { showContextMenu } from "./context-menu";
 import {
@@ -111,8 +113,7 @@ let tabSync: Promise<void> = Promise.resolve();
 let tempRemaining: number | null = null;
 let saveTimer: number | undefined;
 let lastSavedValue = "";
-let saving = false;
-let saveQueued = false;
+let editorRevision = 0;
 let calcTimer: number | undefined;
 let calcToken = 0;
 let lastSaveTone: "saved" | "saving" | "error" | "idle" = "idle";
@@ -121,8 +122,54 @@ let renderedTabs = new Set<string>();
 let imageSignature = "";
 let chrome: V2Chrome | null = null;
 
+interface SaveSnapshot {
+  name: string;
+  content: string;
+  revision: number;
+}
+
+interface NoteSaveQueue {
+  tail: Promise<void>;
+  pending: number;
+  lastQueued: string | null;
+  saved: string | null;
+}
+
+const saveQueues = new Map<string, NoteSaveQueue>();
+const noteAliases = new Map<string, string>();
+
+function resolveNoteName(name: string): string {
+  let current = name;
+  const seen = new Set<string>();
+  while (noteAliases.has(current) && !seen.has(current)) {
+    seen.add(current);
+    current = noteAliases.get(current)!;
+  }
+  return current;
+}
+
+function saveQueue(name: string): NoteSaveQueue {
+  const key = resolveNoteName(name);
+  let queue = saveQueues.get(key);
+  if (!queue) {
+    queue = { tail: Promise.resolve(), pending: 0, lastQueued: null, saved: null };
+    saveQueues.set(key, queue);
+  }
+  return queue;
+}
+
+function recordSavedContent(name: string, content: string): void {
+  const queue = saveQueue(name);
+  queue.saved = content;
+  if (queue.pending === 0) queue.lastQueued = content;
+}
+
 const editor = new Editor(editorRoot, {
   onInput: () => {
+    // The hidden editor must never schedule saves or touch UI while a board
+    // is active.
+    if (activeBoard) return;
+    editorRevision += 1;
     scheduleSave();
     scheduleCalc();
     updateFooter();
@@ -152,6 +199,18 @@ let activeBoard = false;
 
 function followRenamedNote(oldName: string, nextName: string): void {
   if (oldName === nextName) return;
+  noteAliases.set(oldName, nextName);
+  const oldQueue = saveQueues.get(oldName);
+  if (oldQueue) {
+    saveQueues.delete(oldName);
+    const existing = saveQueues.get(nextName);
+    if (!existing) {
+      saveQueues.set(nextName, oldQueue);
+    } else {
+      existing.saved = oldQueue.saved ?? existing.saved;
+      existing.lastQueued = existing.lastQueued ?? oldQueue.lastQueued;
+    }
+  }
   if (activeName === oldName) activeName = nextName;
   const tabIndex = openTabs.indexOf(oldName);
   if (tabIndex !== -1) openTabs[tabIndex] = nextName;
@@ -210,8 +269,11 @@ chrome = new V2Chrome({
   createNote: () => void createNoteFromUi(),
   createBoard: () => void createBoardFromUi(),
   openNote: () => openExternalFile(),
-  saveAs: () => saveNoteAs(),
+  saveAs: () => {
+    if (!activeBoard) void saveNoteAs();
+  },
   insertSketch: () => {
+    if (activeBoard) return;
     chrome?.closeSearch();
     editor.focus();
     editor.insertSketch();
@@ -220,7 +282,7 @@ chrome = new V2Chrome({
 });
 
 async function saveNoteAs(): Promise<void> {
-  if (!activeName) return;
+  if (!activeName || activeBoard) return;
   try {
     await flushSave();
     const path = await api.exportNoteAs(activeName, editor.value);
@@ -293,7 +355,8 @@ function renderAllNotes(): void {
     item.addEventListener("click", () => {
       hideAllNotes();
       if (note.name === activeName) {
-        editor.focus();
+        if (activeBoard) board.focus();
+        else editor.focus();
         return;
       }
       void selectTab(note.name).catch((error) => showToast(String(error), "danger"));
@@ -560,7 +623,8 @@ function renderTabs(): void {
 
 async function selectTab(name: string): Promise<void> {
   if (name === activeName) {
-    editor.focus();
+    if (activeBoard) board.focus();
+    else editor.focus();
     return;
   }
   try {
@@ -870,62 +934,113 @@ function markSaved(savedMs: number): void {
 }
 
 function scheduleSave(): void {
+  if (activeBoard) return;
   setSaveState(t("saving"), "saving");
   if (saveTimer) window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    void saveNow();
+    saveTimer = undefined;
+    void saveNow().catch(() => undefined);
   }, 200);
 }
 
-async function saveNow(): Promise<void> {
-  if (!activeName) return;
-  if (saving) {
-    saveQueued = true;
-    return;
-  }
-  const content = editor.value;
-  if (content === lastSavedValue) {
-    markSaved(Date.now());
-    return;
-  }
-  saving = true;
+async function performNoteSave(snapshot: SaveSnapshot): Promise<void> {
+  const requestedName = resolveNoteName(snapshot.name);
+  let result: SaveResult;
   try {
-    const result = await api.saveNote(activeName, content);
-    if (result.name !== activeName) {
-      // The first `# heading` renamed the file during autosave. Follow it so
-      // the active tab, notes dropdown and future saves all use the new name.
-      const oldName = activeName;
-      activeName = result.name;
-      const tabIndex = openTabs.indexOf(oldName);
-      if (tabIndex !== -1) openTabs[tabIndex] = result.name;
-      openTabs = Array.from(new Set(openTabs));
-      notes = notes.map((note) =>
-        note.name === oldName ? { ...note, name: result.name } : note,
-      );
-      persistTabs();
+    result = await api.saveNote(requestedName, snapshot.content);
+  } catch (error) {
+    const stillCurrent =
+      !activeBoard &&
+      resolveNoteName(snapshot.name) === activeName &&
+      snapshot.revision === editorRevision;
+    if (stillCurrent) {
+      setSaveState(t("saveFailed"), "error");
       renderTabs();
     }
-    if (editor.value === content) {
-      markSaved(result.saved_ms);
-      tempRemaining = result.expires_ms
-        ? Math.max(0, Math.floor((result.expires_ms - Date.now()) / 1000))
-        : null;
-      renderTemp();
-    } else {
-      lastSavedValue = "";
-      saveQueued = true;
-    }
-  } catch (error) {
-    setSaveState(t("saveFailed"), "error");
-    renderTabs();
     console.error("[nori] save failed", error);
-  } finally {
-    saving = false;
-    if (saveQueued) {
-      saveQueued = false;
-      scheduleSave();
+    throw error;
+  }
+  let finalName = requestedName;
+  if (result.name !== requestedName) {
+    followRenamedNote(requestedName, result.name);
+    finalName = resolveNoteName(requestedName);
+  }
+  const queue = saveQueue(finalName);
+  queue.saved = snapshot.content;
+
+  const isCurrent =
+    !activeBoard &&
+    resolveNoteName(snapshot.name) === activeName &&
+    snapshot.revision === editorRevision &&
+    editor.value === snapshot.content;
+  if (isCurrent) {
+    markSaved(result.saved_ms);
+    tempRemaining = result.expires_ms
+      ? Math.max(0, Math.floor((result.expires_ms - Date.now()) / 1000))
+      : null;
+    renderTemp();
+  } else {
+    const note = notes.find((item) => item.name === finalName);
+    if (note) note.modified_ms = result.saved_ms;
+    // If the active note still has newer text, make sure another save runs.
+    if (
+      !activeBoard &&
+      finalName === activeName &&
+      editor.value !== snapshot.content &&
+      saveTimer === undefined
+    ) {
+      const latest = saveQueue(activeName);
+      if (!(latest.pending > 0 && latest.lastQueued === editor.value)) {
+        scheduleSave();
+      }
     }
   }
+}
+
+function enqueueNoteSave(snapshot: SaveSnapshot): Promise<void> {
+  const queue = saveQueue(snapshot.name);
+  if (queue.pending > 0 && queue.lastQueued === snapshot.content) {
+    return queue.tail;
+  }
+  if (queue.pending === 0 && queue.saved === snapshot.content) {
+    return Promise.resolve();
+  }
+  queue.pending += 1;
+  queue.lastQueued = snapshot.content;
+  const previous = queue.tail;
+  const task = previous
+    .catch(() => undefined)
+    .then(() => performNoteSave(snapshot));
+  const tracked = task.finally(() => {
+    queue.pending = Math.max(0, queue.pending - 1);
+  });
+  queue.tail = tracked;
+  return tracked;
+}
+
+async function saveNow(): Promise<void> {
+  if (activeBoard) return flushBoard();
+  if (!activeName) return;
+  const snapshot: SaveSnapshot = {
+    name: resolveNoteName(activeName),
+    content: editor.value,
+    revision: editorRevision,
+  };
+  const queue = saveQueue(snapshot.name);
+  if (queue.pending > 0 && queue.lastQueued === snapshot.content) {
+    await queue.tail;
+    return;
+  }
+  if (queue.pending === 0 && queue.saved === snapshot.content) {
+    lastSavedValue = snapshot.content;
+    setSaveState(t("saved"), "saved");
+    return;
+  }
+  await enqueueNoteSave(snapshot);
+}
+
+async function flushBoard(): Promise<void> {
+  return board.flush();
 }
 
 function scheduleCalc(): void {
@@ -952,13 +1067,27 @@ async function refreshCalculations(): Promise<void> {
   }
 }
 
-function flushSave(): Promise<void> {
+async function flushSave(): Promise<void> {
   if (saveTimer) {
     window.clearTimeout(saveTimer);
     saveTimer = undefined;
   }
   if (activeBoard) return board.flush();
   return saveNow();
+}
+
+function openBoardSafely(name: string, content: string): boolean {
+  try {
+    board.open(name, content);
+    return true;
+  } catch (error) {
+    board.close();
+    activeBoard = false;
+    editorRoot.classList.remove("board-active");
+    chrome?.setBoardActive(false);
+    showToast(String(error), "danger", 5200);
+    return false;
+  }
 }
 
 function applyNote(name: string, content: string, tempSecs: number | null): void {
@@ -971,14 +1100,13 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
     window.clearTimeout(saveTimer);
     saveTimer = undefined;
   }
-  saveQueued = false;
+  editorRevision += 1;
   tempRemaining = tempSecs;
   renderTemp();
-  if (isBoardContent(content)) {
+  if (isBoardContent(content) && openBoardSafely(name, content)) {
     activeBoard = true;
     editorRoot.classList.add("board-active");
     chrome?.setBoardActive(true);
-    board.open(name, content);
     setSaveState(t("saved"), "saved");
     footerLn.textContent = "—";
     footerWords.textContent = `0 ${t("footerWords", { n: "" }).trim()}`;
@@ -994,6 +1122,7 @@ function applyNote(name: string, content: string, tempSecs: number | null): void
   }
   editor.setValue(content);
   lastSavedValue = content;
+  recordSavedContent(name, content);
   setSaveState(t("saved"), "saved");
   editor.setCalcLines([]);
   scheduleCalc();
@@ -1094,13 +1223,18 @@ async function initialize(): Promise<void> {
       .then((status) => setGhostBadge(status.active))
       .catch((error) => console.error("[nori] ghost status failed", error));
     applyLanguage(boot.config.language);
-    editor.focus();
+    if (activeBoard) board.focus();
+    else editor.focus();
   } catch (error) {
     setSaveState(t("cannotOpenNote"), "error");
     console.error("[nori] bootstrap failed", error);
   }
 
   await onFocusEditor(() => {
+    if (activeBoard) {
+      board.focus();
+      return;
+    }
     editor.focus();
     updateCursorFooter();
   });
@@ -1142,12 +1276,13 @@ async function initialize(): Promise<void> {
       window.clearTimeout(saveTimer);
       saveTimer = undefined;
     }
-    saveQueued = false;
-    if (isBoardContent(content)) {
+    editorRevision += 1;
+    if (isBoardContent(content) && openBoardSafely(note, content)) {
       activeBoard = true;
       editorRoot.classList.add("board-active");
       chrome?.setBoardActive(true);
-      board.open(note, content);
+      recordSavedContent(note, content);
+      footerLn.textContent = "—";
     } else {
       if (activeBoard) {
         activeBoard = false;
@@ -1157,9 +1292,12 @@ async function initialize(): Promise<void> {
       }
       editor.setValue(content);
       lastSavedValue = content;
+      recordSavedContent(note, content);
       setSaveState(t("saved"), "saved");
       editor.setCalcLines([]);
       scheduleCalc();
+      updateFooter();
+      updateFooterCounts();
     }
     try {
       notes = await api.listNotes();
@@ -1169,6 +1307,33 @@ async function initialize(): Promise<void> {
     }
     renderTabs();
     refreshImagePreviews();
+  });
+
+  await onNativeInsertPrepare((id) => {
+    void flushSave()
+      .then(
+        () => api.nativeInsertReady(id, null),
+        (error) => api.nativeInsertReady(id, String(error)),
+      )
+      .catch((error) => {
+        console.error("[nori] native insert handshake failed", error);
+      });
+  });
+
+  await onQuitRequested(() => {
+    void (async () => {
+      try {
+        await flushSave();
+      } catch (error) {
+        showToast(String(error), "danger", 4200);
+        return;
+      }
+      try {
+        await api.quit();
+      } catch (error) {
+        showToast(String(error), "danger", 4200);
+      }
+    })();
   });
 
   await onTrayNewNote(() => {
@@ -1238,6 +1403,20 @@ async function initialize(): Promise<void> {
 
   document.addEventListener("keydown", (event) => {
     const meta = event.metaKey || event.ctrlKey;
+    if (activeBoard) {
+      // Editor shortcuts target the hidden textarea; block them while the
+      // infinite board owns the editor area.
+      const editorShortcut =
+        (meta && event.code === "KeyF" && !event.shiftKey && !event.altKey) ||
+        (meta && event.shiftKey && event.code === "KeyS") ||
+        (meta && event.altKey && event.code === "KeyD") ||
+        (meta && event.code === "KeyS" && !event.shiftKey);
+      if (editorShortcut) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+    }
     if (event.code === "Escape") {
       if (chrome?.isSearchOpen()) {
         chrome.closeSearch();

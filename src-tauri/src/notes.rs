@@ -119,7 +119,23 @@ impl NotesStore {
                 _ => out.push(ch),
             }
         }
-        let cleaned = out.trim().trim_matches('.').trim();
+        // `valid_name` rejects any name containing `..` (path traversal). Collapse
+        // runs of dots inside a title like `# Release..final` so a legitimate
+        // heading never fails to save.
+        let mut collapsed = String::with_capacity(out.len());
+        let mut previous_dot = false;
+        for ch in out.chars() {
+            if ch == '.' {
+                if previous_dot {
+                    continue;
+                }
+                previous_dot = true;
+            } else {
+                previous_dot = false;
+            }
+            collapsed.push(ch);
+        }
+        let cleaned = collapsed.trim().trim_matches('.').trim();
         let result: String = cleaned.chars().take(MAX_TITLE_LEN).collect();
         let result = result.trim().trim_matches('.').trim().to_string();
         if result.is_empty() {
@@ -370,8 +386,8 @@ impl NotesStore {
         Ok(())
     }
 
-    /// Move a note to the macOS Trash, falling back to a permanent delete only
-    /// when Trash is unavailable.
+    /// Move a note to the macOS Trash. If the Trash operation fails, report the
+    /// error to the UI instead of silently deleting the file forever.
     pub fn delete_to_trash(&self, name: &str) -> Result<(), String> {
         let path = self.path_for(name)?;
         if !path.is_file() {
@@ -379,9 +395,8 @@ impl NotesStore {
         }
         #[cfg(target_os = "macos")]
         {
-            if crate::macos_native::trash_path(&path).is_err() {
-                fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))?;
-            }
+            crate::macos_native::trash_path(&path)
+                .map_err(|error| format!("cannot move {name} to Trash: {error}"))?;
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -957,13 +972,6 @@ fn parse_description(content: &str) -> String {
     description.chars().take(MAX_DESCRIPTION_LEN).collect()
 }
 
-fn is_board_content(content: &str) -> bool {
-    content
-        .lines()
-        .take(4)
-        .any(|line| line.trim() == BOARD_MARKER)
-}
-
 fn make_preview(content: &str) -> String {
     if is_board_content(content) {
         return "Infinite board".to_string();
@@ -987,6 +995,15 @@ pub fn format_remaining(seconds: i64) -> String {
     } else {
         format!("{}s", seconds.max(0))
     }
+}
+
+/// True when the note payload is a Nori infinite board. Native append paths
+/// (Smart Clip, OCR, Whisper transcripts) must never write Markdown into it.
+pub fn is_board_content(content: &str) -> bool {
+    content
+        .lines()
+        .take(4)
+        .any(|line| line.trim() == BOARD_MARKER)
 }
 
 #[cfg(test)]
@@ -1364,5 +1381,27 @@ mod tests {
         assert_eq!(format_remaining(23 * 3600), "23h");
         assert_eq!(format_remaining(61), "1m");
         assert_eq!(format_remaining(-5), "0s");
+    }
+
+    #[test]
+    fn headings_with_internal_dots_save_without_validation_errors() {
+        let (_dir, store) = store();
+        let content = "# Release..final\n\nBody\n";
+        let saved = store.save("Untitled.md", content).unwrap();
+        assert_eq!(saved.name, "Release.final.md");
+        assert_eq!(store.read("Release.final.md").unwrap(), content);
+        assert_eq!(NotesStore::sanitize_title("Release..final"), "Release.final");
+
+        let created = store.create("v1...beta").unwrap();
+        assert_eq!(created.name, "v1.beta.md");
+    }
+
+    #[test]
+    fn board_round_trips_but_is_recognized_for_native_guards() {
+        let (_dir, store) = store();
+        let board = "# Board\n<!-- nori-board:v1 -->\n{\"version\":1,\"nodes\":[],\"camera\":{\"x\":0,\"y\":0,\"scale\":1},\"grid\":true}\n";
+        assert!(is_board_content(board));
+        store.save("Board.md", board).unwrap();
+        assert_eq!(store.read("Board.md").unwrap(), board);
     }
 }

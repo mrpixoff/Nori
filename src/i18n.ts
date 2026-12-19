@@ -19,6 +19,8 @@ const en = {
   saved: "Saved",
   saving: "Saving…",
   saveFailed: "Save failed",
+  boardLoadFailed:
+    "This board file is damaged and could not be opened. The original file was left untouched; open it as text to recover.",
   tempHours: "Temp {n}h",
   tempMinutes: "Temp {n}m",
   tempSeconds: "Temp {n}s",
@@ -325,6 +327,8 @@ const ru: Record<MessageKey, string> = {
   saved: "Сохранено",
   saving: "Сохранение…",
   saveFailed: "Ошибка сохранения",
+  boardLoadFailed:
+    "Файл доски повреждён и не может быть открыт. Исходный файл не изменён; откройте его как текст для восстановления.",
   tempHours: "Врем. {n} ч",
   tempMinutes: "Врем. {n} мин",
   tempSeconds: "Врем. {n} с",

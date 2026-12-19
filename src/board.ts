@@ -258,6 +258,7 @@ export class BoardView {
   private dirty = false;
   private dirtyNotified = false;
   private lastSaved = "";
+  private openEpoch = 0;
 
   private cameraFrame = 0;
   private resizeObserver: ResizeObserver;
@@ -358,12 +359,61 @@ export class BoardView {
   // ── Public API ─────────────────────────────────────────────────────────
 
   open(name: string, content: string): void {
+    const lines = content.split("\n");
+    const heading = lines.find((line) => line.startsWith("# "));
+    const title = heading ? heading.slice(2).trim() : name.replace(/\.md$/i, "");
+    const markerIndex = lines.findIndex((line) => line.trim() === BOARD_MARKER);
+    if (markerIndex === -1) {
+      throw new Error(t("boardLoadFailed"));
+    }
+    const payload = lines.slice(markerIndex + 1).join("\n").trim();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload);
+    } catch {
+      throw new Error(t("boardLoadFailed"));
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(t("boardLoadFailed"));
+    }
+    const doc = parsed as Partial<BoardDoc>;
+    if (!Array.isArray(doc.nodes)) {
+      throw new Error(t("boardLoadFailed"));
+    }
+    const validNode = (node: unknown): node is BoardNode => {
+      if (!node || typeof node !== "object") return false;
+      const value = node as { id?: unknown; type?: unknown };
+      return (
+        typeof value.id === "string" &&
+        (value.type === "stroke" ||
+          value.type === "shape" ||
+          value.type === "text" ||
+          value.type === "image")
+      );
+    };
+    if (!doc.nodes.every(validNode)) {
+      throw new Error(t("boardLoadFailed"));
+    }
+    const camera =
+      doc.camera &&
+      Number.isFinite(doc.camera.x) &&
+      Number.isFinite(doc.camera.y) &&
+      Number.isFinite(doc.camera.scale)
+        ? {
+            x: doc.camera.x,
+            y: doc.camera.y,
+            scale: clamp(doc.camera.scale, 0.25, 3),
+          }
+        : { x: -520, y: -360, scale: 1 };
+    const grid = typeof doc.grid === "boolean" ? doc.grid : true;
+
+    this.openEpoch += 1;
     this.active = true;
     this.name = name;
     this.cancelCameraAnimation();
-    this.nodes = [];
-    this.camera = { x: -520, y: -360, scale: 1 };
-    this.grid = true;
+    this.nodes = doc.nodes;
+    this.camera = camera;
+    this.grid = grid;
     this.selectedId = null;
     this.interaction = null;
     this.closeTextInput(false);
@@ -375,43 +425,7 @@ export class BoardView {
     this.dirtyNotified = false;
     this.savingPromise = null;
     this.queuedSave = false;
-
-    const lines = content.split("\n");
-    const heading = lines.find((line) => line.startsWith("# "));
-    this.title = heading ? heading.slice(2).trim() : name.replace(/\.md$/i, "");
-    const markerIndex = lines.findIndex((line) => line.trim() === BOARD_MARKER);
-    if (markerIndex !== -1) {
-      const payload = lines.slice(markerIndex + 1).join("\n").trim();
-      try {
-        const parsed = JSON.parse(payload) as BoardDoc;
-        if (Array.isArray(parsed.nodes)) {
-          this.nodes = parsed.nodes.filter(
-            (node) =>
-              node &&
-              typeof node.id === "string" &&
-              (node.type === "stroke" ||
-                node.type === "shape" ||
-                node.type === "text" ||
-                node.type === "image"),
-          );
-        }
-        if (
-          parsed.camera &&
-          Number.isFinite(parsed.camera.x) &&
-          Number.isFinite(parsed.camera.y) &&
-          Number.isFinite(parsed.camera.scale)
-        ) {
-          this.camera = {
-            x: parsed.camera.x,
-            y: parsed.camera.y,
-            scale: clamp(parsed.camera.scale, 0.25, 3),
-          };
-        }
-        if (typeof parsed.grid === "boolean") this.grid = parsed.grid;
-      } catch {
-        // A damaged payload opens as an empty board instead of failing.
-      }
-    }
+    this.title = title;
     this.syncGridToggle();
     this.setActiveTool("select");
     this.root.classList.add("visible");
@@ -450,12 +464,20 @@ export class BoardView {
 
   async flush(): Promise<void> {
     this.clearSaveTimer();
-    if (this.savingPromise) {
-      await this.savingPromise;
-      if (this.dirty) await this.flush();
+    while (true) {
+      if (this.savingPromise) {
+        await this.savingPromise;
+        this.clearSaveTimer();
+        continue;
+      }
+      this.clearSaveTimer();
+      if (this.dirty) {
+        await this.saveNow();
+        this.clearSaveTimer();
+        continue;
+      }
       return;
     }
-    if (this.dirty) await this.saveNow();
   }
 
   async importDroppedFiles(paths: string[]): Promise<void> {
@@ -489,7 +511,7 @@ export class BoardView {
     this.options.onSaveState("saving");
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = undefined;
-      void this.saveNow();
+      void this.saveNow().catch(() => undefined);
     }, 450);
   }
 
@@ -504,19 +526,28 @@ export class BoardView {
     if (!this.active || !this.name) return Promise.resolve();
     if (this.savingPromise) {
       this.queuedSave = true;
-      return this.savingPromise;
+      const current = this.savingPromise;
+      return current.catch(() => undefined).then(() => {
+        if (this.queuedSave && this.active && this.dirty) {
+          this.queuedSave = false;
+          return this.saveNow();
+        }
+        return Promise.resolve();
+      });
     }
     const content = this.serialize();
-    const savedContent = content;
-    if (savedContent === this.lastSaved) {
+    if (content === this.lastSaved) {
       this.dirty = false;
       this.options.onSaveState("saved");
       return Promise.resolve();
     }
-    this.savingPromise = (async () => {
+    const epoch = this.openEpoch;
+    const snapshotName = this.name;
+    const saving = (async () => {
       try {
-        const result = await this.options.save(this.name, content);
-        if (result.name !== this.name) {
+        const result = await this.options.save(snapshotName, content);
+        if (epoch !== this.openEpoch || !this.active) return;
+        if (result.name !== this.name && this.name === snapshotName) {
           this.name = result.name;
         }
         this.lastSaved = content;
@@ -525,8 +556,11 @@ export class BoardView {
         this.options.onSaveState("saved");
         this.options.onSaved(this.name);
       } catch (error) {
-        this.options.onSaveState("error");
-        this.options.showToast(String(error), "danger");
+        if (epoch === this.openEpoch && this.active) {
+          this.options.onSaveState("error");
+          this.options.showToast(String(error), "danger");
+        }
+        throw error;
       } finally {
         this.savingPromise = null;
         if (this.queuedSave) {
@@ -535,7 +569,8 @@ export class BoardView {
         }
       }
     })();
-    return this.savingPromise;
+    this.savingPromise = saving;
+    return saving;
   }
 
   // ── History ────────────────────────────────────────────────────────────

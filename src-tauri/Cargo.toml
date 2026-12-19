@@ -1,6 +1,6 @@
 [package]
 name = "nori"
-version = "0.2.0"
+version = "0.2.1"
 description = "Nori — ultra-light hotkey notebook for macOS"
 authors = ["Nori"]
 license = "MIT"
@@ -34,6 +34,7 @@ objc2-vision = { version = "0.3", features = ["VNRequestHandler", "VNRequest", "
 screencapturekit = { version = "12", features = ["macos_15_0"] }
 cpal = "0.18"
 whisper-rs = "0.16"
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
