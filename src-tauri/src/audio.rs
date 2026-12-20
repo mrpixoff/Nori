@@ -596,6 +596,23 @@ fn spawn_ticker(
         .ok();
 }
 
+/// Keep an active recording pointed at the same note when that note is
+/// renamed (manual rename or autosave heading rename) during the call.
+pub fn retarget_recording(app: &AppHandle, old_name: &str, new_name: &str) {
+    if old_name == new_name {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Ok(mut guard) = state.recorder.lock() else {
+        return;
+    };
+    if let Some(recorder) = guard.as_mut() {
+        if recorder.target_note.as_deref() == Some(old_name) {
+            recorder.target_note = Some(new_name.to_string());
+        }
+    }
+}
+
 pub fn toggle_recording_action(app: &AppHandle) {
     if let Err(error) = toggle_recording_impl(app) {
         let title = crate::i18n::tr(crate::i18n::language(app), "Recording", "Запись");

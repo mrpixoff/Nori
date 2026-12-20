@@ -20,6 +20,7 @@ import type { CalcLine } from "./types";
 import { V2Chrome } from "./v2";
 import { FormatToolbar } from "./format-toolbar";
 import { BoardView, createEmptyBoard, isBoardContent } from "./board";
+import { NoteAliases } from "./note-aliases";
 import { applyAppearance } from "./appearance";
 import { openPalette } from "./palette";
 import { openOnboarding } from "./onboarding";
@@ -136,16 +137,10 @@ interface NoteSaveQueue {
 }
 
 const saveQueues = new Map<string, NoteSaveQueue>();
-const noteAliases = new Map<string, string>();
+const noteAliases = new NoteAliases();
 
 function resolveNoteName(name: string): string {
-  let current = name;
-  const seen = new Set<string>();
-  while (noteAliases.has(current) && !seen.has(current)) {
-    seen.add(current);
-    current = noteAliases.get(current)!;
-  }
-  return current;
+  return noteAliases.resolve(name);
 }
 
 function saveQueue(name: string): NoteSaveQueue {
@@ -199,7 +194,7 @@ let activeBoard = false;
 
 function followRenamedNote(oldName: string, nextName: string): void {
   if (oldName === nextName) return;
-  noteAliases.set(oldName, nextName);
+  noteAliases.follow(oldName, nextName);
   const oldQueue = saveQueues.get(oldName);
   if (oldQueue) {
     saveQueues.delete(oldName);
@@ -210,6 +205,15 @@ function followRenamedNote(oldName: string, nextName: string): void {
       existing.saved = oldQueue.saved ?? existing.saved;
       existing.lastQueued = existing.lastQueued ?? oldQueue.lastQueued;
     }
+    // Keep the alias until every save that still carries the old snapshot
+    // name has landed, then release it so a fresh note may reuse the name.
+    const settled = oldQueue.tail;
+    void settled.then(
+      () => noteAliases.release(oldName, nextName),
+      () => noteAliases.release(oldName, nextName),
+    );
+  } else {
+    queueMicrotask(() => noteAliases.release(oldName, nextName));
   }
   if (activeName === oldName) activeName = nextName;
   const tabIndex = openTabs.indexOf(oldName);
@@ -221,6 +225,38 @@ function followRenamedNote(oldName: string, nextName: string): void {
   persistTabs();
   renderTabs();
 }
+
+/** Forget an alias because a real note now exists under that name again. */
+function forgetAlias(name: string): void {
+  noteAliases.discard(name);
+}
+
+/** Cancel pending autosave timers and wait for any save already in flight. */
+async function settleSavesFor(name: string): Promise<void> {
+  const resolved = resolveNoteName(name);
+  const activeResolved = resolveNoteName(activeName);
+  const isActive = resolved === activeResolved;
+  if (isActive) {
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    if (activeBoard) await board.settleForDelete();
+  }
+  // A finished save may schedule one more save for newer editor text; clear
+  // that timer too and wait until the queue is genuinely empty.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const queue = saveQueues.get(resolved);
+    if (queue) await queue.tail.catch(() => undefined);
+    if (isActive && saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+      continue;
+    }
+    if (!queue || queue.pending === 0) break;
+  }
+}
+
 
 const board = new BoardView(editorRoot, {
   assetUrl: (relative) => assetUrl(relative),
@@ -251,6 +287,7 @@ async function createBoardFromUi(): Promise<void> {
     await flushSave();
     const title = t("boardUntitled");
     const meta = await api.createNote(title);
+    forgetAlias(meta.name);
     const switchResult = await api.switchNote(meta.name);
     const heading = (switchResult.note || meta.name).replace(/\.md$/i, "");
     const content = createEmptyBoard(heading);
@@ -716,10 +753,16 @@ async function deleteNoteFlow(name: string, confirm: boolean): Promise<void> {
     if (!ok) return;
   }
   try {
-    const wasActive = name === activeName;
-    const result = await api.deleteNote(name, false);
+    const resolved = resolveNoteName(name);
+    const wasActive = resolved === resolveNoteName(activeName);
+    await settleSavesFor(resolved);
+    // A deleted note must not keep a stale alias or save queue around, or a
+    // later note with the same name could inherit its content.
+    forgetAlias(resolved);
+    saveQueues.delete(resolved);
+    const result = await api.deleteNote(resolved, false);
     notes = result.notes;
-    openTabs = openTabs.filter((tab) => tab !== name);
+    openTabs = openTabs.filter((tab) => tab !== resolved);
     if (wasActive) {
       if (!openTabs.includes(result.note)) openTabs.push(result.note);
       applyNote(result.note, result.content, result.temp_remaining_secs);
@@ -821,6 +864,8 @@ function startTabRename(tab: HTMLDivElement, name: string): void {
       if (tabIndex !== -1) openTabs[tabIndex] = result.renamed;
       openTabs = Array.from(new Set(openTabs));
       notes = result.notes;
+      forgetAlias(name);
+      saveQueues.delete(name);
       persistTabs();
       applyNote(result.note, result.content, result.temp_remaining_secs);
       renderNotesCount();
@@ -1091,6 +1136,9 @@ function openBoardSafely(name: string, content: string): boolean {
 }
 
 function applyNote(name: string, content: string, tempSecs: number | null): void {
+  // A real file now exists under this name, so an older autosave alias for
+  // the same name is stale and must never redirect future saves elsewhere.
+  forgetAlias(name);
   activeName = name;
   if (!openTabs.includes(name)) {
     openTabs.push(name);
@@ -1523,6 +1571,7 @@ window.__nori = {
   createNote: async (title = "Untitled") => {
     await flushSave();
     const meta = await api.createNote(title);
+    forgetAlias(meta.name);
     const result = await api.switchNote(meta.name);
     notes = result.notes;
     applyNote(result.note, result.content, result.temp_remaining_secs);

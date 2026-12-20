@@ -724,6 +724,7 @@ export class Editor {
   private applyModel(next: string, caret: number): void {
     if (next === this.model) return;
     this.pushUndo(this.model, this.caretToOffset(this.getSelectionInfo()));
+    const scrollTop = this.textarea.scrollTop;
     this.model = next;
     this.editingSketchLine = null;
     const info = this.infoFromOffset(caret);
@@ -732,6 +733,10 @@ export class Editor {
     this.render({ abs: caret }, this.revealedLine);
     this.options.onInput(this.model);
     this.updateCursorLine();
+    // The input listener updates chrome, queues and previews. Keep the editor
+    // anchored to the exact pre-Enter scroll position through those updates;
+    // callers that need to reveal the caret run ensureCaretVisible afterwards.
+    this.restoreScrollTop(scrollTop);
   }
 
   private undo(): void {
@@ -766,8 +771,16 @@ export class Editor {
 
   // ── Rendering ──────────────────────────────────────────────────────────
 
+  private restoreScrollTop(scrollTop: number): void {
+    if (this.textarea.scrollTop !== scrollTop) {
+      this.textarea.scrollTop = scrollTop;
+    }
+  }
+
   private render(preserve: { abs: number } | null, reveal: number | null): void {
     this.rendering = true;
+    // Capture the exact scroll offset before touching the DOM. Safari can
+    // reset a contenteditable's scrollTop while its children are replaced.
     const scrollTop = this.textarea.scrollTop;
     this.revealedLine = reveal;
     const lines = this.model.split("\n");
@@ -821,10 +834,17 @@ export class Editor {
     });
 
     this.textarea.replaceChildren(fragment);
-    this.textarea.scrollTop = scrollTop;
+    // Restore synchronously in the same frame so the browser never paints the
+    // temporary scrollTop = 0 state after an Enter or onInput re-render.
+    this.restoreScrollTop(scrollTop);
     this.layoutCalc();
-    if (preserve) this.setCaretByOffset(preserve.abs);
+    this.restoreScrollTop(scrollTop);
+    if (preserve) {
+      this.setCaretByOffset(preserve.abs);
+      this.restoreScrollTop(scrollTop);
+    }
     this.updateFocusClass();
+    this.restoreScrollTop(scrollTop);
     this.rendering = false;
   }
 

@@ -340,6 +340,21 @@ impl NotesStore {
         Ok(candidate)
     }
 
+    /// Explicit user rename from the tab UI. In addition to moving the file,
+    /// update the first-line H1 so the next autosave does not rename the note
+    /// straight back to its old heading.
+    pub fn rename_manual(&self, name: &str, title: &str) -> Result<String, String> {
+        let content = self.read(name)?;
+        let new_name = self.rename(name, title)?;
+        let base = new_name.trim_end_matches(".md");
+        if let Some(updated) = update_first_line_heading(&content, base) {
+            let path = self.path_for(&new_name)?;
+            crate::config::atomic_write(&path, updated.as_bytes())
+                .map_err(|e| format!("cannot update heading in {new_name}: {e}"))?;
+        }
+        Ok(new_name)
+    }
+
     /// Rename a note file, keeping its content and sidecar metadata. Returns the
     /// new file name (which may be unchanged when the title normalizes to the
     /// current one). Never overwrites an existing note.
@@ -393,15 +408,7 @@ impl NotesStore {
         if !path.is_file() {
             return Err(format!("note {name} does not exist"));
         }
-        #[cfg(target_os = "macos")]
-        {
-            crate::macos_native::trash_path(&path)
-                .map_err(|error| format!("cannot move {name} to Trash: {error}"))?;
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            fs::remove_file(&path).map_err(|e| format!("cannot delete {name}: {e}"))?;
-        }
+        move_path_to_trash(&path).map_err(|error| format!("cannot move {name} to Trash: {error}"))?;
         let mut db = self.load_meta();
         if db.notes.remove(name).is_some() {
             self.save_meta(&db)?;
@@ -409,9 +416,15 @@ impl NotesStore {
         Ok(())
     }
 
-    /// Delete notes whose file modification time is older than `days`. The
-    /// active note is always preserved. `0` disables the sweep.
-    pub fn purge_inactive(&self, days: u32, keep: Option<&str>) -> Result<Vec<String>, String> {
+    /// Move notes whose file modification time is older than `days` to the
+    /// Trash. The active note and every note open in a tab are always
+    /// preserved. `0` disables the sweep.
+    pub fn purge_inactive(
+        &self,
+        days: u32,
+        keep: Option<&str>,
+        open_tabs: &[String],
+    ) -> Result<Vec<String>, String> {
         if days == 0 {
             return Ok(Vec::new());
         }
@@ -437,7 +450,7 @@ impl NotesStore {
             let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
                 continue;
             };
-            if keep == Some(name.as_str()) {
+            if keep == Some(name.as_str()) || open_tabs.iter().any(|tab| tab == &name) {
                 continue;
             }
             let modified_ms = fs::metadata(&path)
@@ -446,10 +459,8 @@ impl NotesStore {
                 .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
-            if modified_ms > 0 && modified_ms <= cutoff_ms {
-                if fs::remove_file(&path).is_ok() {
-                    removed.push(name);
-                }
+            if modified_ms > 0 && modified_ms <= cutoff_ms && move_path_to_trash(&path).is_ok() {
+                removed.push(name);
             }
         }
         if !removed.is_empty() {
@@ -946,6 +957,60 @@ fn system_time_ms(time: Option<std::time::SystemTime>) -> i64 {
         .unwrap_or(0)
 }
 
+fn move_path_to_trash(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos_native::trash_path(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        fs::remove_file(path).map_err(|e| format!("cannot delete {}: {e}", path.display()))
+    }
+}
+
+/// Rewrite the first-line H1 to `# {title}`. When the note has no H1, add one
+/// as the very first line so a manual rename is visible immediately and the
+/// filename/title stay consistent. Returns `None` only when the heading is
+/// already exactly `{title}`.
+fn update_first_line_heading(content: &str, title: &str) -> Option<String> {
+    let Some(heading) = first_line_heading(content) else {
+        let (bom, body) = match content.strip_prefix('\u{feff}') {
+            Some(rest) => ("\u{feff}", rest),
+            None => ("", content),
+        };
+        return Some(format!("{bom}# {title}\n{body}"));
+    };
+    if heading == title {
+        return None;
+    }
+    let (first, rest) = match content.find('\n') {
+        Some(index) => content.split_at(index),
+        None => (content, ""),
+    };
+    let has_cr = first.ends_with('\r');
+    let line = if has_cr {
+        &first[..first.len() - 1]
+    } else {
+        first
+    };
+    let has_bom = line.starts_with('\u{feff}');
+    let line = if has_bom {
+        &line['\u{feff}'.len_utf8()..]
+    } else {
+        line
+    };
+    let trimmed = line.trim_start();
+    let indent = &line[..line.len() - trimmed.len()];
+    let updated_first = format!(
+        "{}{}# {}{}",
+        if has_bom { "\u{feff}" } else { "" },
+        indent,
+        title,
+        if has_cr { "\r" } else { "" }
+    );
+    Some(format!("{updated_first}{rest}"))
+}
+
 fn first_line_heading(content: &str) -> Option<String> {
     let first = content.lines().next()?;
     let first = first.trim_start_matches('\u{feff}').trim_start();
@@ -1218,6 +1283,38 @@ mod tests {
     }
 
     #[test]
+    fn manual_rename_updates_heading_so_autosave_keeps_new_name() {
+        let (_dir, store) = store();
+        store
+            .save("Untitled.md", "# Untitled\n\n## Notes\n\nbody\n")
+            .unwrap();
+        let renamed = store.rename_manual("Untitled.md", "Project").unwrap();
+        assert_eq!(renamed, "Project.md");
+        assert!(!store.exists("Untitled.md"));
+        assert_eq!(
+            store.read("Project.md").unwrap(),
+            "# Project\n\n## Notes\n\nbody\n"
+        );
+
+        // The next autosave must keep the new file name instead of rolling
+        // back to the old heading.
+        let saved = store
+            .save("Project.md", "# Project\n\n## Notes\n\nupdated\n")
+            .unwrap();
+        assert_eq!(saved.name, "Project.md");
+        assert!(!store.exists("Untitled.md"));
+
+        // Notes without an H1 get one prepended as the first line.
+        store.save("Plain.md", "just text\n").unwrap();
+        let plain = store.rename_manual("Plain.md", "Plain renamed").unwrap();
+        assert_eq!(plain, "Plain renamed.md");
+        assert_eq!(
+            store.read("Plain renamed.md").unwrap(),
+            "# Plain renamed\njust text\n"
+        );
+    }
+
+    #[test]
     fn autosave_renames_for_hashtag_without_space() {
         let (_dir, store) = store();
         store.create("Untitled").unwrap();
@@ -1310,14 +1407,35 @@ mod tests {
             file.set_modified(old).unwrap();
         }
 
-        let removed = store.purge_inactive(14, Some("Kept.md")).unwrap();
+        let removed = store.purge_inactive(14, Some("Kept.md"), &[]).unwrap();
         assert_eq!(removed, vec!["Stale.md".to_string()]);
         assert!(!store.exists("Stale.md"));
         assert!(store.exists("Kept.md"));
         assert!(store.exists("Fresh.md"));
 
         // 0 disables the sweep.
-        assert!(store.purge_inactive(0, None).unwrap().is_empty());
+        assert!(store.purge_inactive(0, None, &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn purges_inactive_notes_skips_open_tabs() {
+        let (dir, store) = store();
+        store.save("Open.md", "# Open\n").unwrap();
+        store.save("Closed.md", "# Closed\n").unwrap();
+        let old = std::time::SystemTime::now() - StdDuration::from_secs(20 * 24 * 3600);
+        for name in ["Open.md", "Closed.md"] {
+            let file = fs::File::options()
+                .write(true)
+                .open(dir.path().join("notes").join(name))
+                .unwrap();
+            file.set_modified(old).unwrap();
+        }
+        let removed = store
+            .purge_inactive(14, None, &["Open.md".to_string()])
+            .unwrap();
+        assert_eq!(removed, vec!["Closed.md".to_string()]);
+        assert!(store.exists("Open.md"));
+        assert!(!store.exists("Closed.md"));
     }
 
     #[test]

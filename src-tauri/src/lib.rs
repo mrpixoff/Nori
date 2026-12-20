@@ -222,6 +222,7 @@ fn save_note(
                 *active = Some(result.name.clone());
             }
         }
+        audio::retarget_recording(&app, &name, &result.name);
         persist_active_note(&state);
         mutate_tabs(&state, |config| {
             if let Some(tab) = config.open_tabs.iter_mut().find(|tab| **tab == name) {
@@ -259,7 +260,7 @@ fn rename_note(
     name: String,
     title: String,
 ) -> Result<RenameResult, String> {
-    let new_name = state.notes.rename(&name, &title)?;
+    let new_name = state.notes.rename_manual(&name, &title)?;
     {
         let mut active = state
             .active_note
@@ -269,6 +270,7 @@ fn rename_note(
             *active = Some(new_name.clone());
         }
     }
+    audio::retarget_recording(&app, &name, &new_name);
     persist_active_note(&state);
     mutate_tabs(&state, |config| {
         if let Some(tab) = config.open_tabs.iter_mut().find(|tab| **tab == name) {
@@ -881,7 +883,11 @@ fn init_active_note(store: &NotesStore, config: &mut NoriConfig) -> Result<Strin
     let keep = config.active_note.clone();
     let _ = store.purge_expired(keep.as_deref());
     if config.auto_delete_days > 0 {
-        let _ = store.purge_inactive(config.auto_delete_days, keep.as_deref());
+        let _ = store.purge_inactive(
+            config.auto_delete_days,
+            keep.as_deref(),
+            &config.open_tabs,
+        );
     }
 
     if let Some(name) = config.active_note.as_deref() {

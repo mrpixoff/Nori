@@ -480,6 +480,23 @@ export class BoardView {
     }
   }
 
+  /**
+   * Cancel a pending board autosave and wait for an in-flight write. Used
+   * right before moving the board file to Trash so the deleted note cannot be
+   * recreated by a timer that fired during confirmation.
+   */
+  async settleForDelete(): Promise<void> {
+    this.clearSaveTimer();
+    this.queuedSave = false;
+    while (this.savingPromise) {
+      const pending = this.savingPromise;
+      await pending.catch(() => undefined);
+      this.clearSaveTimer();
+      this.queuedSave = false;
+    }
+    this.dirty = false;
+  }
+
   async importDroppedFiles(paths: string[]): Promise<void> {
     if (!this.active) return;
     await this.addPaths(paths);

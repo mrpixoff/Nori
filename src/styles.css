@@ -458,6 +458,7 @@ input {
   user-select: text;
   overflow-y: auto;
   overflow-x: hidden;
+  overflow-anchor: none;
   white-space: pre-wrap;
   overflow-wrap: break-word;
   tab-size: 2;
