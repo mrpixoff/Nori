@@ -518,8 +518,15 @@ fn clipboard_snapshot() -> ClipboardSnapshot {
     let mut items = Vec::new();
     if let Some(types) = pasteboard.types() {
         for type_ref in types.iter() {
+            let key = type_ref.to_string();
+            // Dynamic `dyn.*` UTIs are abstract: they can never be declared
+            // or written back via `setData:forType:`, so keep them out of the
+            // snapshot instead of failing the restore later.
+            if key.starts_with("dyn.") {
+                continue;
+            }
             if let Some(data) = pasteboard.dataForType(type_ref) {
-                items.push((type_ref.to_string(), data));
+                items.push((key, data));
             }
         }
     }
@@ -547,17 +554,46 @@ fn clipboard_clear() {
 }
 
 /// Restore every captured type back onto the pasteboard.
+///
+/// Types are declared with `declareTypes:owner:` before writing: macOS only
+/// accepts `setData:forType:` for types the pasteboard item declares, and raw
+/// system/dynamic UTIs (`public.*`, `dyn.*`) are rejected without it. The
+/// restore is best-effort — a type that still refuses to be written is skipped
+/// rather than failing the whole Smart Clip capture.
 #[cfg(target_os = "macos")]
 fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
-    use objc2_app_kit::NSPasteboard;
-    use objc2_foundation::NSString;
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::{NSArray, NSString};
+
     let pasteboard = NSPasteboard::generalPasteboard();
-    for (type_key, data) in &snapshot.items {
+    if snapshot.items.is_empty() {
+        return Ok(());
+    }
+
+    // Text is restored first so the selection copy is never left without the
+    // plain-text representation.
+    let text_type = NSPasteboardTypeString.to_string();
+    let mut ordered: Vec<(String, objc2::Retained<objc2_foundation::NSData>)> =
+        snapshot.items.clone();
+    ordered.sort_by(|a, b| (a.0 != text_type).cmp(&(b.0 != text_type)));
+
+    let declared: Vec<objc2::Retained<NSString>> = ordered
+        .iter()
+        .map(|(key, _)| NSString::from_str(key))
+        .collect();
+    let types = NSArray::from_retained_slice(&declared);
+    // Owner is `None`: all declared data is written immediately below.
+    unsafe {
+        let _ = pasteboard.declareTypes_owner(&types, None);
+    }
+    for (type_key, data) in &ordered {
         let type_ns = NSString::from_str(type_key);
         // `data` is `&Retained<NSData>`; double-deref to `&NSData`.
         let ok = unsafe { pasteboard.setData_forType(Some(&**data), &type_ns) };
         if !ok {
-            return Err(format!("cannot restore clipboard type {type_key}"));
+            // Exotic type (promised data, read-only system UTI): skip it and
+            // keep restoring the remaining types.
+            continue;
         }
     }
     Ok(())
