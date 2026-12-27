@@ -113,6 +113,7 @@ let openTabs: string[] = [];
 let tabSync: Promise<void> = Promise.resolve();
 let tempRemaining: number | null = null;
 let saveTimer: number | undefined;
+let nativeInsertHandshake = false;
 let lastSavedValue = "";
 let editorRevision = 0;
 let calcTimer: number | undefined;
@@ -756,6 +757,13 @@ async function deleteNoteFlow(name: string, confirm: boolean): Promise<void> {
     const resolved = resolveNoteName(name);
     const wasActive = resolved === resolveNoteName(activeName);
     await settleSavesFor(resolved);
+    // BUG-4: cancel any debounce that could still fire after the note is
+    // trashed and recreate it. settleSavesFor drains in-flight saves; clear
+    // the pending timer and drop the queue explicitly as a hard stop.
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
     // A deleted note must not keep a stale alias or save queue around, or a
     // later note with the same name could inherit its content.
     forgetAlias(resolved);
@@ -978,7 +986,28 @@ function markSaved(savedMs: number): void {
   renderTabs();
 }
 
+/** Mirror of Rust `macos_native::append_block`: join two blocks with a blank
+ * line so a native insertion appended to live editor text keeps the same
+ * formatting as an on-disk append. */
+function appendBlock(existing: string, block: string): string {
+  const base = existing.replace(/\s+$/, "");
+  const tail = block.replace(/\s+$/, "");
+  if (!base) return `${tail}\n`;
+  return `${base}\n\n${tail}\n`;
+}
+
 function scheduleSave(): void {
+  // BUG-1: during the native-insert handshake a save would race the Rust
+  // append (the file on disk does not yet contain the block). Drop any
+  // pending debounce and let the handshake finish; the buffer keeps the
+  // keystrokes and the next input re-arms the save.
+  if (nativeInsertHandshake) {
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
+    return;
+  }
   if (activeBoard) return;
   setSaveState(t("saving"), "saving");
   if (saveTimer) window.clearTimeout(saveTimer);
@@ -1317,8 +1346,11 @@ async function initialize(): Promise<void> {
 
   // Smart Clip / OCR / transcription write the note in Rust before emitting.
   // Replace the whole buffer (and `lastSavedValue`) so the autosave debounce
-  // cannot overwrite the fresh file with stale editor text.
-  await onNoteUpdatedFromDisk(async (note, content) => {
+  // cannot overwrite the fresh file with stale editor text. When the user
+  // typed newer text after `flush_frontend`, the on-disk snapshot is stale —
+  // append the inserted block to the live buffer instead of clobbering it
+  // (BUG-1).
+  await onNoteUpdatedFromDisk(async (note, content, block) => {
     if (note !== activeName) return;
     if (saveTimer) {
       window.clearTimeout(saveTimer);
@@ -1338,9 +1370,13 @@ async function initialize(): Promise<void> {
         editorRoot.classList.remove("board-active");
         chrome?.setBoardActive(false);
       }
-      editor.setValue(content);
-      lastSavedValue = content;
-      recordSavedContent(note, content);
+      let merged = content;
+      if (!activeBoard && editor.value !== content) {
+        merged = block ? appendBlock(editor.value, block) : editor.value;
+      }
+      editor.setValue(merged);
+      lastSavedValue = merged;
+      recordSavedContent(note, merged);
       setSaveState(t("saved"), "saved");
       editor.setCalcLines([]);
       scheduleCalc();
@@ -1358,6 +1394,13 @@ async function initialize(): Promise<void> {
   });
 
   await onNativeInsertPrepare((id) => {
+    // Hold the autosave cycle while Rust appends to disk: cancel any pending
+    // debounce and suppress new ones until the handshake resolves (BUG-1).
+    nativeInsertHandshake = true;
+    if (saveTimer) {
+      window.clearTimeout(saveTimer);
+      saveTimer = undefined;
+    }
     void flushSave()
       .then(
         () => api.nativeInsertReady(id, null),
@@ -1365,6 +1408,9 @@ async function initialize(): Promise<void> {
       )
       .catch((error) => {
         console.error("[nori] native insert handshake failed", error);
+      })
+      .finally(() => {
+        nativeInsertHandshake = false;
       });
   });
 

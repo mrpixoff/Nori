@@ -926,9 +926,12 @@ fn append_to_active_note(app: &AppHandle, block: &str) -> Result<(String, String
     }
     // The full text travels with the event so the frontend can replace its
     // editor buffer (and `lastSavedValue`) instead of racing the autosave.
+    // The inserted `block` is also carried: if the user typed newer text after
+    // `flush_frontend`, the frontend appends the block to its live buffer
+    // instead of clobbering it with the on-disk snapshot (BUG-1).
     let _ = app.emit(
         NOTE_UPDATED_FROM_DISK_EVENT,
-        serde_json::json!({ "note": final_name, "content": content }),
+        serde_json::json!({ "note": final_name, "content": content, "block": block }),
     );
     let _ = app.emit(NOTE_UPDATED_EVENT, final_name.clone());
     Ok((final_name, content))

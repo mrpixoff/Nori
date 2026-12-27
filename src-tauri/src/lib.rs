@@ -403,13 +403,10 @@ fn update_settings(
     hotkeys_state: State<'_, HotkeyState>,
     update: SettingsUpdate,
 ) -> Result<ConfigView, String> {
-    let mut config = state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())?
-        .clone();
-
-    if let Some(hotkeys) = update.hotkeys {
+    // Normalise and register hotkeys first, outside the config lock. If the
+    // new shortcut set cannot be registered the whole update is aborted and
+    // neither the config file nor the in-memory state changes.
+    let normalized_hotkeys = if let Some(hotkeys) = update.hotkeys {
         let mut normalized = hotkeys.clone();
         for action in Action::ALL {
             let canonical = hotkeys::normalize_accelerator(hotkeys.get(action))?;
@@ -423,62 +420,81 @@ fn update_settings(
         if let Some(service) = registered.as_ref() {
             service.register(&normalized)?;
         }
-        config.hotkeys = normalized;
-    }
+        Some(normalized)
+    } else {
+        None
+    };
 
-    if let Some(opacity) = update.ghost_opacity {
-        config.ghost_opacity = opacity;
-    }
-    if let Some(tray_mode) = update.tray_mode {
-        config.tray_mode = tray_mode;
-    }
-    if let Some(model) = update.whisper_model {
-        let trimmed = model.trim();
-        if !trimmed.is_empty() {
-            config.whisper_model = trimmed.to_string();
+    // Hold the config mutex for the entire read-modify-write so a concurrent
+    // `persist_active_note` / `save_tabs` / `mutate_tabs` cannot write
+    // between our clone and our `save_to`, rolling active_note/open_tabs back
+    // to stale values on disk (BUG-3). The guard is the in-memory state, so
+    // mutating through it and saving is one atomic step.
+    let (tray_changed, language_changed, ghost_opacity) = {
+        let mut config = state
+            .config
+            .lock()
+            .map_err(|_| "state poisoned".to_string())?;
+
+        if let Some(hotkeys) = normalized_hotkeys {
+            config.hotkeys = hotkeys;
         }
-    }
-    if let Some(language) = update.language {
-        config.language = language;
-    }
-    if let Some(mode) = update.close_button_mode {
-        config.close_button_mode = mode;
-    }
-    if let Some(days) = update.auto_delete_days {
-        config.auto_delete_days = days;
-    }
-    if let Some(theme) = update.theme {
-        config.theme = theme;
-    }
-    if let Some(accent) = update.accent {
-        config.accent = accent;
-    }
-    if let Some(family) = update.font_family {
-        config.font_family = family;
-    }
-    if let Some(size) = update.editor_font_size {
-        config.editor_font_size = size;
-    }
-    if let Some(shade) = update.dark_shade {
-        config.dark_shade = shade;
-    }
-    if let Some(shade) = update.light_shade {
-        config.light_shade = shade;
-    }
-    config.normalize();
 
-    let path = config::config_path()?;
-    config.save_to(&path)?;
-    if let Some(opacity) = update.ghost_opacity {
+        if let Some(opacity) = update.ghost_opacity {
+            config.ghost_opacity = opacity;
+        }
+        if let Some(tray_mode) = update.tray_mode {
+            config.tray_mode = tray_mode;
+        }
+        if let Some(model) = update.whisper_model {
+            let trimmed = model.trim();
+            if !trimmed.is_empty() {
+                config.whisper_model = trimmed.to_string();
+            }
+        }
+        if let Some(language) = update.language {
+            config.language = language;
+        }
+        if let Some(mode) = update.close_button_mode {
+            config.close_button_mode = mode;
+        }
+        if let Some(days) = update.auto_delete_days {
+            config.auto_delete_days = days;
+        }
+        if let Some(theme) = update.theme {
+            config.theme = theme;
+        }
+        if let Some(accent) = update.accent {
+            config.accent = accent;
+        }
+        if let Some(family) = update.font_family {
+            config.font_family = family;
+        }
+        if let Some(size) = update.editor_font_size {
+            config.editor_font_size = size;
+        }
+        if let Some(shade) = update.dark_shade {
+            config.dark_shade = shade;
+        }
+        if let Some(shade) = update.light_shade {
+            config.light_shade = shade;
+        }
+        config.normalize();
+
+        let path = config::config_path()?;
+        config.save_to(&path)?;
+
+        let tray_changed = update.tray_mode.is_some();
+        let language_changed = update.language.is_some();
+        (tray_changed, language_changed, update.ghost_opacity)
+    };
+
+    // Side effects that re-read the (already updated) state run after the
+    // config lock is released; calling them while holding the lock would
+    // self-deadlock because they lock config again.
+    if let Some(opacity) = ghost_opacity {
         macos_native::refresh_ghost_opacity(&app, opacity);
     }
-    let tray_changed = update.tray_mode.is_some();
-    let language_changed = update.language.is_some();
-    let view = config_view(&config);
-    *state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())? = config;
     if tray_changed {
         tray::apply_mode(&app);
     }
@@ -488,7 +504,13 @@ fn update_settings(
         }
     }
     emit_native_state(&app);
-    Ok(view)
+
+    let view = state
+        .config
+        .lock()
+        .map_err(|_| "state poisoned".to_string())?
+        .clone();
+    Ok(config_view(&view))
 }
 
 #[tauri::command]
@@ -512,40 +534,37 @@ fn save_tabs(
         open.push(active.clone());
     }
 
-    let mut config = state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())?
-        .clone();
-    config.open_tabs = open;
-    config.active_tab = Some(active.clone());
-    config.active_note = Some(active);
-    config.normalize();
-    let path = config::config_path()?;
-    config.save_to(&path)?;
-    let view = config_view(&config);
-    *state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())? = config;
+    // Mutate and persist in one critical section so a concurrent
+    // `persist_active_note` / `update_settings` cannot write between the
+    // clone and the `save_to` (BUG-3).
+    let view = {
+        let mut config = state
+            .config
+            .lock()
+            .map_err(|_| "state poisoned".to_string())?;
+        config.open_tabs = open;
+        config.active_tab = Some(active.clone());
+        config.active_note = Some(active);
+        config.normalize();
+        let path = config::config_path()?;
+        config.save_to(&path)?;
+        config_view(&config)
+    };
     Ok(view)
 }
 
 #[tauri::command]
 fn complete_onboarding(state: State<'_, AppState>) -> Result<ConfigView, String> {
-    let mut config = state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())?
-        .clone();
-    config.onboarding_completed = true;
-    let path = config::config_path()?;
-    config.save_to(&path)?;
-    let view = config_view(&config);
-    *state
-        .config
-        .lock()
-        .map_err(|_| "state poisoned".to_string())? = config;
+    let view = {
+        let mut config = state
+            .config
+            .lock()
+            .map_err(|_| "state poisoned".to_string())?;
+        config.onboarding_completed = true;
+        let path = config::config_path()?;
+        config.save_to(&path)?;
+        config_view(&config)
+    };
     Ok(view)
 }
 
