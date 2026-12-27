@@ -33,6 +33,22 @@ pub struct NoteMeta {
 struct NoteSidecar {
     created_ms: i64,
     temp: bool,
+    // Cache of the derived display fields, stored next to the note so
+    // `list()` / `search()` do not have to read every `.md` file from disk
+    // on every call. `modified_ms` + `size` are the fingerprint: when they
+    // match the on-disk file the cached title/description/preview are valid
+    // and the file body is skipped entirely. `#[serde(default)]` keeps old
+    // sidecars (without these fields) deserialising.
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    preview: String,
+    #[serde(default)]
+    modified_ms: i64,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -149,6 +165,25 @@ impl NotesStore {
         }
     }
 
+    /// Refresh the sidecar cache fields (`title`, `description`, `preview`,
+    /// `modified_ms`, `size`) for a note from its just-written `content`,
+    /// preserving `created_ms`/`temp`. Callers must hold `meta_lock` and
+    /// have already written the file to disk.
+    fn refresh_sidecar(&self, db: &mut MetaDb, name: &str, content: &str) -> Result<(), String> {
+        let (title, description, preview) = cache_fields(name, content);
+        let (modified_ms, size) = file_stat(self, name)?;
+        let entry = db
+            .notes
+            .entry(name.to_string())
+            .or_insert_with(NoteSidecar::default);
+        entry.title = title;
+        entry.description = description;
+        entry.preview = preview;
+        entry.modified_ms = modified_ms;
+        entry.size = size;
+        Ok(())
+    }
+
     /// Clean a heading for use as a file name. Returns `None` when nothing
     /// meaningful is left, so auto-rename can never turn a note into
     /// `Untitled.md` just because the user typed `#`.
@@ -243,14 +278,15 @@ impl NotesStore {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
-            let modified = meta.modified().ok();
-            let modified_ms = system_time_ms(modified);
+            let modified_ms = system_time_ms(meta.modified().ok());
+            let disk_size = meta.len();
             let created_ms = system_time_ms(meta.created().ok())
                 .min(modified_ms)
                 .max(0);
             let sidecar = db.notes.get(&name).cloned().unwrap_or(NoteSidecar {
                 created_ms,
                 temp: false,
+                ..Default::default()
             });
             let created_ms = if sidecar.created_ms > 0 {
                 sidecar.created_ms.min(modified_ms.max(1))
@@ -260,17 +296,30 @@ impl NotesStore {
             let expires_ms = sidecar
                 .temp
                 .then(|| created_ms + Duration::hours(TEMP_TTL_HOURS).num_milliseconds());
-            let content = fs::read_to_string(&path).unwrap_or_default();
-            let preview = make_preview(&content);
-            let title = first_line_heading(&content)
-                .unwrap_or_else(|| name.trim_end_matches(".md").to_string());
-            let description = parse_description(&content);
+
+            // Cache hit: the on-disk fingerprint matches the sidecar, so the
+            // derived fields are still valid and the `.md` body is not read.
+            let (title, description, preview) =
+                if sidecar.modified_ms > 0
+                    && sidecar.modified_ms == modified_ms
+                    && sidecar.size == disk_size
+                {
+                    (
+                        sidecar.title.clone(),
+                        sidecar.description.clone(),
+                        sidecar.preview.clone(),
+                    )
+                } else {
+                    let content = fs::read_to_string(&path).unwrap_or_default();
+                    cache_fields(&name, &content)
+                };
+
             notes.push(NoteMeta {
                 name,
                 title,
                 description,
                 modified_ms,
-                size: meta.len(),
+                size: disk_size,
                 temp: sidecar.temp,
                 created_ms,
                 expires_ms,
@@ -319,6 +368,9 @@ impl NotesStore {
 
         let now = Utc::now().timestamp_millis();
         let mut db = self.load_meta();
+        // Refresh the cached display fields and the on-disk fingerprint from
+        // the just-written content so `list()`/`search()` skip the `.md` read.
+        self.refresh_sidecar(&mut db, &current, content)?;
         let sidecar = db.notes.entry(current.clone()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
@@ -362,17 +414,10 @@ impl NotesStore {
         let content = format!("# {base}\n\n");
         // A new note legitimately reuses a name that was tombstoned earlier.
         self.clear_deleted(&candidate);
+        // `save_locked` writes the file and refreshes the sidecar cache
+        // (created_ms/temp + display fields + fingerprint) in one critical
+        // section, so no separate insert is needed here.
         self.save_locked(&candidate, &content)?;
-        let now = Utc::now().timestamp_millis();
-        let mut db = self.load_meta();
-        db.notes.insert(
-            candidate.clone(),
-            NoteSidecar {
-                created_ms: now,
-                temp: false,
-            },
-        );
-        self.save_meta(&db)?;
         self.list()?
             .into_iter()
             .find(|note| note.name == candidate)
@@ -404,13 +449,15 @@ impl NotesStore {
         self.clear_deleted(&candidate);
         let now = Utc::now().timestamp_millis();
         let mut db = self.load_meta();
-        db.notes.insert(
-            candidate.clone(),
-            NoteSidecar {
-                created_ms: now,
-                temp: false,
-            },
-        );
+        // Refresh the sidecar cache from the imported content, then set the
+        // creation fields.
+        self.refresh_sidecar(&mut db, &candidate, content)?;
+        let entry = db
+            .notes
+            .entry(candidate.clone())
+            .or_insert_with(NoteSidecar::default);
+        entry.created_ms = now;
+        entry.temp = false;
         self.save_meta(&db)?;
         Ok(candidate)
     }
@@ -1023,14 +1070,22 @@ impl NotesStore {
         }
         let mut scored = Vec::new();
         for note in notes {
+            // Match the cached display fields first (name/title/description/
+            // preview). These are served from notes-meta.json without reading
+            // the `.md` body, so cached notes never hit the disk twice (BUG-8).
             let name_hit = note
                 .name
                 .to_lowercase()
                 .contains(query.as_str());
-            if name_hit {
+            let cached_hit = note.title.to_lowercase().contains(query.as_str())
+                || note.description.to_lowercase().contains(query.as_str())
+                || note.preview.to_lowercase().contains(query.as_str());
+            if name_hit || cached_hit {
                 scored.push(note);
                 continue;
             }
+            // Only fall back to the full body for notes whose cached fields
+            // did not match — one read per note, not one per list() call.
             let content = self.read(&note.name).unwrap_or_default().to_lowercase();
             if content.contains(query.as_str()) {
                 scored.push(note);
@@ -1138,6 +1193,26 @@ fn make_preview(content: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     plain.chars().take(140).collect()
+}
+
+/// Derived display fields for a note body, used to refresh the sidecar cache
+/// after a write. Mirrors what `list()` computes from disk content.
+fn cache_fields(name: &str, content: &str) -> (String, String, String) {
+    let title = first_line_heading(content)
+        .unwrap_or_else(|| name.trim_end_matches(".md").to_string());
+    let description = parse_description(content);
+    let preview = make_preview(content);
+    (title, description, preview)
+}
+
+/// `(modified_ms, size)` of a note file on disk — the cache fingerprint.
+fn file_stat(store: &NotesStore, name: &str) -> Result<(i64, u64), String> {
+    let path = store.path_for(name)?;
+    let meta = fs::metadata(&path)
+        .map_err(|e| format!("cannot stat note {name}: {e}"))?;
+    let modified_ms = system_time_ms(meta.modified().ok());
+    let size = meta.len();
+    Ok((modified_ms, size))
 }
 
 #[cfg(test)]

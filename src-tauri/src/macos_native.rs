@@ -495,6 +495,79 @@ fn clipboard_write(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Snapshot of every pasteboard type + data captured before a Smart Clip
+/// copy. macOS keeps the full `(type, NSData)` set so images, files, RTF and
+/// URLs survive the copy; other platforms keep an empty set.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct ClipboardSnapshot {
+    items: Vec<(String, objc2::Retained<objc2_foundation::NSData>)>,
+}
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Default)]
+struct ClipboardSnapshot {
+    previous_text: String,
+}
+
+/// Capture every type currently on the general pasteboard, with its data.
+#[cfg(target_os = "macos")]
+fn clipboard_snapshot() -> ClipboardSnapshot {
+    use objc2_app_kit::NSPasteboard;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let mut items = Vec::new();
+    if let Some(types) = pasteboard.types() {
+        for type_ref in types.iter() {
+            if let Some(data) = pasteboard.dataForType(type_ref) {
+                items.push((type_ref.to_string(), data));
+            }
+        }
+    }
+    ClipboardSnapshot { items }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_snapshot() -> ClipboardSnapshot {
+    ClipboardSnapshot {
+        previous_text: clipboard_read(),
+    }
+}
+
+/// Clear the pasteboard without writing any replacement content.
+#[cfg(target_os = "macos")]
+fn clipboard_clear() {
+    use objc2_app_kit::NSPasteboard;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let _ = pasteboard.clearContents();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_clear() {
+    let _ = clipboard_write("");
+}
+
+/// Restore every captured type back onto the pasteboard.
+#[cfg(target_os = "macos")]
+fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::NSString;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    for (type_key, data) in &snapshot.items {
+        let type_ns = NSString::from_str(type_key);
+        // `data` is `&Retained<NSData>`; double-deref to `&NSData`.
+        let ok = unsafe { pasteboard.setData_forType(Some(&**data), &type_ns) };
+        if !ok {
+            return Err(format!("cannot restore clipboard type {type_key}"));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
+    clipboard_write(&snapshot.previous_text)
+}
+
 /// Return the clipboard image as PNG bytes. macOS screenshots are usually
 /// TIFF, so convert those with `sips`; copied PNGs are used directly.
 #[cfg(target_os = "macos")]
@@ -755,8 +828,11 @@ fn capture_selection() -> Result<String, String> {
     // Save the user's clipboard, blank it so a missing copy is detectable, then
     // copy the selection with a physical key code (layout-independent) and give
     // the frontmost app time to publish the new pasteboard contents.
+    // The snapshot keeps every pasteboard type (text, images, files, RTF, URLs)
+    // so Smart Clip no longer wipes non-text content the user had copied.
     let previous = clipboard_read();
-    let _ = clipboard_write("");
+    let snapshot = clipboard_snapshot();
+    clipboard_clear();
     let copy_result = osascript(
         "tell application \"System Events\" to key code 8 using command down",
     );
@@ -769,7 +845,7 @@ fn capture_selection() -> Result<String, String> {
             break;
         }
     }
-    let restore = clipboard_write(&previous);
+    let restore = clipboard_restore(&snapshot);
     restore?;
     // If Cmd+C did not change the pasteboard (no selection, or the user copied
     // just before the hotkey), fall back to the existing clipboard text.
