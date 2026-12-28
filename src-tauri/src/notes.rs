@@ -374,6 +374,7 @@ impl NotesStore {
         let sidecar = db.notes.entry(current.clone()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
+            ..Default::default()
         });
         if sidecar.created_ms <= 0 {
             sidecar.created_ms = now;
@@ -592,8 +593,8 @@ impl NotesStore {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             if modified_ms > 0 && modified_ms <= cutoff_ms && move_path_to_trash(&path).is_ok() {
-                removed.push(name);
                 self.mark_deleted(&name);
+                removed.push(name);
             }
         }
         if !removed.is_empty() {
@@ -993,6 +994,7 @@ impl NotesStore {
         let sidecar = db.notes.entry(name.to_string()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
+            ..Default::default()
         });
         sidecar.temp = temp;
         if sidecar.created_ms <= 0 {

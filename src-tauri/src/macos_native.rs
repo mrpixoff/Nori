@@ -501,7 +501,7 @@ fn clipboard_write(text: &str) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 #[derive(Default)]
 struct ClipboardSnapshot {
-    items: Vec<(String, objc2::Retained<objc2_foundation::NSData>)>,
+    items: Vec<(String, objc2::rc::Retained<objc2_foundation::NSData>)>,
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -525,7 +525,7 @@ fn clipboard_snapshot() -> ClipboardSnapshot {
             if key.starts_with("dyn.") {
                 continue;
             }
-            if let Some(data) = pasteboard.dataForType(type_ref) {
+            if let Some(data) = pasteboard.dataForType(&type_ref) {
                 items.push((key, data));
             }
         }
@@ -572,12 +572,12 @@ fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
 
     // Text is restored first so the selection copy is never left without the
     // plain-text representation.
-    let text_type = NSPasteboardTypeString.to_string();
-    let mut ordered: Vec<(String, objc2::Retained<objc2_foundation::NSData>)> =
+    let text_type = unsafe { NSPasteboardTypeString }.to_string();
+    let mut ordered: Vec<(String, objc2::rc::Retained<objc2_foundation::NSData>)> =
         snapshot.items.clone();
     ordered.sort_by(|a, b| (a.0 != text_type).cmp(&(b.0 != text_type)));
 
-    let declared: Vec<objc2::Retained<NSString>> = ordered
+    let declared: Vec<objc2::rc::Retained<NSString>> = ordered
         .iter()
         .map(|(key, _)| NSString::from_str(key))
         .collect();
@@ -586,14 +586,30 @@ fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
     unsafe {
         let _ = pasteboard.declareTypes_owner(&types, None);
     }
+    let mut wrote_text = false;
     for (type_key, data) in &ordered {
         let type_ns = NSString::from_str(type_key);
         // `data` is `&Retained<NSData>`; double-deref to `&NSData`.
-        let ok = unsafe { pasteboard.setData_forType(Some(&**data), &type_ns) };
+        let ok = pasteboard.setData_forType(Some(&**data), &type_ns);
         if !ok {
-            // Exotic type (promised data, read-only system UTI): skip it and
-            // keep restoring the remaining types.
+            eprintln!("[nori] clipboard restore skipped type {type_key}");
             continue;
+        }
+        if type_key == &text_type {
+            wrote_text = true;
+        }
+    }
+    // Guarantee plain text survives even if its raw data write was rejected
+    // (for example a promised or read-only system type).
+    if !wrote_text {
+        if let Some((_, data)) = snapshot.items.iter().find(|(key, _)| key == &text_type) {
+            let bytes = data.to_vec();
+            let text = String::from_utf8_lossy(&bytes);
+            let value = NSString::from_str(&text);
+            let ok = unsafe { pasteboard.setString_forType(&value, NSPasteboardTypeString) };
+            if !ok {
+                eprintln!("[nori] clipboard restore could not fall back to plain text");
+            }
         }
     }
     Ok(())
