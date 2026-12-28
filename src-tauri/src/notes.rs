@@ -2,9 +2,10 @@
 
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const NOTE_EXT: &str = "md";
 pub const TEMP_TTL_HOURS: i64 = 24;
@@ -32,6 +33,22 @@ pub struct NoteMeta {
 struct NoteSidecar {
     created_ms: i64,
     temp: bool,
+    // Cache of the derived display fields, stored next to the note so
+    // `list()` / `search()` do not have to read every `.md` file from disk
+    // on every call. `modified_ms` + `size` are the fingerprint: when they
+    // match the on-disk file the cached title/description/preview are valid
+    // and the file body is skipped entirely. `#[serde(default)]` keeps old
+    // sidecars (without these fields) deserialising.
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    preview: String,
+    #[serde(default)]
+    modified_ms: i64,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -52,13 +69,30 @@ pub struct SaveResult {
 pub struct NotesStore {
     root: PathBuf,
     meta_path: PathBuf,
+    /// Serialises the `load_meta -> mutate -> save_meta` read-modify-write
+    /// cycle. `atomic_write` only guards the file write itself; without this
+    /// lock two writers (e.g. a frontend autosave and a native Smart Clip /
+    /// Whisper append) can both read the same sidecar db and the later save
+    /// clobbers the earlier one, silently losing sidecar metadata (temp flag,
+    /// created_ms, …).
+    meta_lock: Mutex<()>,
+    /// Names of notes deleted (trashed/removed) during this session. A delayed
+    /// frontend autosave that still carries a snapshot of a note the user just
+    /// moved to Trash must not recreate it. `save` refuses names present here;
+    /// `create` clears the tombstone so a brand-new note may reuse the name.
+    tombstones: Mutex<HashSet<String>>,
 }
 
 impl NotesStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         let meta_path = root.join(".config").join(META_FILE);
-        Self { root, meta_path }
+        Self {
+            root,
+            meta_path,
+            meta_lock: Mutex::new(()),
+            tombstones: Mutex::new(HashSet::new()),
+        }
     }
 
     pub fn default_store() -> Result<Self, String> {
@@ -76,6 +110,8 @@ impl NotesStore {
         Self {
             root: root.into(),
             meta_path: meta_path.into(),
+            meta_lock: Mutex::new(()),
+            tombstones: Mutex::new(HashSet::new()),
         }
     }
 
@@ -102,6 +138,50 @@ impl NotesStore {
         }
         crate::config::atomic_write(&self.meta_path, json.as_bytes())
             .map_err(|e| format!("cannot write note metadata: {e}"))
+    }
+
+    /// Record that a note was deleted this session so a delayed autosave can
+    /// not recreate it. Must be called while holding `meta_lock`.
+    fn mark_deleted(&self, name: &str) {
+        if let Ok(mut set) = self.tombstones.lock() {
+            set.insert(name.to_string());
+        }
+    }
+
+    /// True when the name was deleted this session. Must be called while
+    /// holding `meta_lock`.
+    fn is_deleted(&self, name: &str) -> bool {
+        self.tombstones
+            .lock()
+            .map(|set| set.contains(name))
+            .unwrap_or(false)
+    }
+
+    /// Drop the tombstone so a brand-new note may reuse the name. Must be
+    /// called while holding `meta_lock`.
+    fn clear_deleted(&self, name: &str) {
+        if let Ok(mut set) = self.tombstones.lock() {
+            set.remove(name);
+        }
+    }
+
+    /// Refresh the sidecar cache fields (`title`, `description`, `preview`,
+    /// `modified_ms`, `size`) for a note from its just-written `content`,
+    /// preserving `created_ms`/`temp`. Callers must hold `meta_lock` and
+    /// have already written the file to disk.
+    fn refresh_sidecar(&self, db: &mut MetaDb, name: &str, content: &str) -> Result<(), String> {
+        let (title, description, preview) = cache_fields(name, content);
+        let (modified_ms, size) = file_stat(self, name)?;
+        let entry = db
+            .notes
+            .entry(name.to_string())
+            .or_insert_with(NoteSidecar::default);
+        entry.title = title;
+        entry.description = description;
+        entry.preview = preview;
+        entry.modified_ms = modified_ms;
+        entry.size = size;
+        Ok(())
     }
 
     /// Clean a heading for use as a file name. Returns `None` when nothing
@@ -198,14 +278,15 @@ impl NotesStore {
             let Ok(meta) = fs::metadata(&path) else {
                 continue;
             };
-            let modified = meta.modified().ok();
-            let modified_ms = system_time_ms(modified);
+            let modified_ms = system_time_ms(meta.modified().ok());
+            let disk_size = meta.len();
             let created_ms = system_time_ms(meta.created().ok())
                 .min(modified_ms)
                 .max(0);
             let sidecar = db.notes.get(&name).cloned().unwrap_or(NoteSidecar {
                 created_ms,
                 temp: false,
+                ..Default::default()
             });
             let created_ms = if sidecar.created_ms > 0 {
                 sidecar.created_ms.min(modified_ms.max(1))
@@ -215,17 +296,30 @@ impl NotesStore {
             let expires_ms = sidecar
                 .temp
                 .then(|| created_ms + Duration::hours(TEMP_TTL_HOURS).num_milliseconds());
-            let content = fs::read_to_string(&path).unwrap_or_default();
-            let preview = make_preview(&content);
-            let title = first_line_heading(&content)
-                .unwrap_or_else(|| name.trim_end_matches(".md").to_string());
-            let description = parse_description(&content);
+
+            // Cache hit: the on-disk fingerprint matches the sidecar, so the
+            // derived fields are still valid and the `.md` body is not read.
+            let (title, description, preview) =
+                if sidecar.modified_ms > 0
+                    && sidecar.modified_ms == modified_ms
+                    && sidecar.size == disk_size
+                {
+                    (
+                        sidecar.title.clone(),
+                        sidecar.description.clone(),
+                        sidecar.preview.clone(),
+                    )
+                } else {
+                    let content = fs::read_to_string(&path).unwrap_or_default();
+                    cache_fields(&name, &content)
+                };
+
             notes.push(NoteMeta {
                 name,
                 title,
                 description,
                 modified_ms,
-                size: meta.len(),
+                size: disk_size,
                 temp: sidecar.temp,
                 created_ms,
                 expires_ms,
@@ -242,6 +336,22 @@ impl NotesStore {
     }
 
     pub fn save(&self, name: &str, content: &str) -> Result<SaveResult, String> {
+        // Hold the metadata lock across the whole read-modify-write so a
+        // concurrent writer cannot interleave between the file write and the
+        // sidecar update (see `meta_lock`).
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
+        self.save_locked(name, content)
+    }
+
+    fn save_locked(&self, name: &str, content: &str) -> Result<SaveResult, String> {
+        // BUG-4 guard: a delayed frontend autosave may still carry a snapshot
+        // of a note the user just moved to Trash. Refuse to recreate it —
+        // the name is tombstoned by `delete`/`delete_to_trash`/sweeps.
+        if self.is_deleted(name) {
+            return Err(format!(
+                "note {name} was deleted; refusing to recreate it from a delayed save"
+            ));
+        }
         self.ensure_root()?;
         let path = self.path_for(name)?;
         crate::config::atomic_write(&path, content.as_bytes())
@@ -252,15 +362,19 @@ impl NotesStore {
         let mut current = name.to_string();
         if let Some(heading) = first_line_heading(content) {
             if let Some(base) = Self::sanitize_title_opt(&heading) {
-                current = self.rename(&current, &base)?;
+                current = self.rename_locked(&current, &base)?;
             }
         }
 
         let now = Utc::now().timestamp_millis();
         let mut db = self.load_meta();
+        // Refresh the cached display fields and the on-disk fingerprint from
+        // the just-written content so `list()`/`search()` skip the `.md` read.
+        self.refresh_sidecar(&mut db, &current, content)?;
         let sidecar = db.notes.entry(current.clone()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
+            ..Default::default()
         });
         if sidecar.created_ms <= 0 {
             sidecar.created_ms = now;
@@ -282,6 +396,11 @@ impl NotesStore {
     }
 
     pub fn create(&self, title: &str) -> Result<NoteMeta, String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
+        self.create_locked(title)
+    }
+
+    fn create_locked(&self, title: &str) -> Result<NoteMeta, String> {
         self.ensure_root()?;
         let base = Self::sanitize_title(title);
         let mut candidate = format!("{base}.md");
@@ -294,17 +413,12 @@ impl NotesStore {
             }
         }
         let content = format!("# {base}\n\n");
-        self.save(&candidate, &content)?;
-        let now = Utc::now().timestamp_millis();
-        let mut db = self.load_meta();
-        db.notes.insert(
-            candidate.clone(),
-            NoteSidecar {
-                created_ms: now,
-                temp: false,
-            },
-        );
-        self.save_meta(&db)?;
+        // A new note legitimately reuses a name that was tombstoned earlier.
+        self.clear_deleted(&candidate);
+        // `save_locked` writes the file and refreshes the sidecar cache
+        // (created_ms/temp + display fields + fingerprint) in one critical
+        // section, so no separate insert is needed here.
+        self.save_locked(&candidate, &content)?;
         self.list()?
             .into_iter()
             .find(|note| note.name == candidate)
@@ -314,6 +428,11 @@ impl NotesStore {
     /// Import an external Markdown file into the notes folder under a unique
     /// name. Returns the stored file name.
     pub fn import_note(&self, preferred_name: &str, content: &str) -> Result<String, String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
+        self.import_note_locked(preferred_name, content)
+    }
+
+    fn import_note_locked(&self, preferred_name: &str, content: &str) -> Result<String, String> {
         self.ensure_root()?;
         let base = Self::sanitize_title(preferred_name);
         let mut candidate = format!("{base}.md");
@@ -327,15 +446,19 @@ impl NotesStore {
         }
         crate::config::atomic_write(&self.root.join(&candidate), content.as_bytes())
             .map_err(|e| format!("cannot write {candidate}: {e}"))?;
+        // An explicit import may legitimately reuse a tombstoned name.
+        self.clear_deleted(&candidate);
         let now = Utc::now().timestamp_millis();
         let mut db = self.load_meta();
-        db.notes.insert(
-            candidate.clone(),
-            NoteSidecar {
-                created_ms: now,
-                temp: false,
-            },
-        );
+        // Refresh the sidecar cache from the imported content, then set the
+        // creation fields.
+        self.refresh_sidecar(&mut db, &candidate, content)?;
+        let entry = db
+            .notes
+            .entry(candidate.clone())
+            .or_insert_with(NoteSidecar::default);
+        entry.created_ms = now;
+        entry.temp = false;
         self.save_meta(&db)?;
         Ok(candidate)
     }
@@ -359,6 +482,11 @@ impl NotesStore {
     /// new file name (which may be unchanged when the title normalizes to the
     /// current one). Never overwrites an existing note.
     pub fn rename(&self, name: &str, title: &str) -> Result<String, String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
+        self.rename_locked(name, title)
+    }
+
+    fn rename_locked(&self, name: &str, title: &str) -> Result<String, String> {
         let old_path = self.path_for(name)?;
         if !old_path.is_file() {
             return Err(format!("note {name} does not exist"));
@@ -389,6 +517,7 @@ impl NotesStore {
 
     /// Delete a note file and its sidecar metadata.
     pub fn delete(&self, name: &str) -> Result<(), String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
         let path = self.path_for(name)?;
         if !path.is_file() {
             return Err(format!("note {name} does not exist"));
@@ -398,12 +527,14 @@ impl NotesStore {
         if db.notes.remove(name).is_some() {
             self.save_meta(&db)?;
         }
+        self.mark_deleted(name);
         Ok(())
     }
 
     /// Move a note to the macOS Trash. If the Trash operation fails, report the
     /// error to the UI instead of silently deleting the file forever.
     pub fn delete_to_trash(&self, name: &str) -> Result<(), String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
         let path = self.path_for(name)?;
         if !path.is_file() {
             return Err(format!("note {name} does not exist"));
@@ -413,6 +544,7 @@ impl NotesStore {
         if db.notes.remove(name).is_some() {
             self.save_meta(&db)?;
         }
+        self.mark_deleted(name);
         Ok(())
     }
 
@@ -428,6 +560,7 @@ impl NotesStore {
         if days == 0 {
             return Ok(Vec::new());
         }
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
         self.ensure_root()?;
         let cutoff = Utc::now() - Duration::days(days as i64);
         let cutoff_ms = cutoff.timestamp_millis();
@@ -460,6 +593,7 @@ impl NotesStore {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0);
             if modified_ms > 0 && modified_ms <= cutoff_ms && move_path_to_trash(&path).is_ok() {
+                self.mark_deleted(&name);
                 removed.push(name);
             }
         }
@@ -850,6 +984,7 @@ impl NotesStore {
     }
 
     pub fn set_temp(&self, name: &str, temp: bool) -> Result<SaveResult, String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
         let path = self.path_for(name)?;
         if !path.is_file() {
             return Err(format!("note {name} does not exist"));
@@ -859,6 +994,7 @@ impl NotesStore {
         let sidecar = db.notes.entry(name.to_string()).or_insert(NoteSidecar {
             created_ms: now,
             temp: false,
+            ..Default::default()
         });
         sidecar.temp = temp;
         if sidecar.created_ms <= 0 {
@@ -879,6 +1015,7 @@ impl NotesStore {
 
     /// Remove temp notes older than 24h. The currently open note is never removed.
     pub fn purge_expired(&self, keep: Option<&str>) -> Result<Vec<String>, String> {
+        let _guard = self.meta_lock.lock().unwrap_or_else(|error| error.into_inner());
         let now = Utc::now().timestamp_millis();
         let db = self.load_meta();
         let mut removed = Vec::new();
@@ -904,6 +1041,7 @@ impl NotesStore {
                     let _ = fs::remove_file(path);
                 }
                 removed.push(name.clone());
+                self.mark_deleted(name);
             }
         }
         if !removed.is_empty() {
@@ -934,14 +1072,22 @@ impl NotesStore {
         }
         let mut scored = Vec::new();
         for note in notes {
+            // Match the cached display fields first (name/title/description/
+            // preview). These are served from notes-meta.json without reading
+            // the `.md` body, so cached notes never hit the disk twice (BUG-8).
             let name_hit = note
                 .name
                 .to_lowercase()
                 .contains(query.as_str());
-            if name_hit {
+            let cached_hit = note.title.to_lowercase().contains(query.as_str())
+                || note.description.to_lowercase().contains(query.as_str())
+                || note.preview.to_lowercase().contains(query.as_str());
+            if name_hit || cached_hit {
                 scored.push(note);
                 continue;
             }
+            // Only fall back to the full body for notes whose cached fields
+            // did not match — one read per note, not one per list() call.
             let content = self.read(&note.name).unwrap_or_default().to_lowercase();
             if content.contains(query.as_str()) {
                 scored.push(note);
@@ -1049,6 +1195,26 @@ fn make_preview(content: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     plain.chars().take(140).collect()
+}
+
+/// Derived display fields for a note body, used to refresh the sidecar cache
+/// after a write. Mirrors what `list()` computes from disk content.
+fn cache_fields(name: &str, content: &str) -> (String, String, String) {
+    let title = first_line_heading(content)
+        .unwrap_or_else(|| name.trim_end_matches(".md").to_string());
+    let description = parse_description(content);
+    let preview = make_preview(content);
+    (title, description, preview)
+}
+
+/// `(modified_ms, size)` of a note file on disk — the cache fingerprint.
+fn file_stat(store: &NotesStore, name: &str) -> Result<(i64, u64), String> {
+    let path = store.path_for(name)?;
+    let meta = fs::metadata(&path)
+        .map_err(|e| format!("cannot stat note {name}: {e}"))?;
+    let modified_ms = system_time_ms(meta.modified().ok());
+    let size = meta.len();
+    Ok((modified_ms, size))
 }
 
 #[cfg(test)]
@@ -1521,5 +1687,89 @@ mod tests {
         assert!(is_board_content(board));
         store.save("Board.md", board).unwrap();
         assert_eq!(store.read("Board.md").unwrap(), board);
+    }
+
+    #[test]
+    fn concurrent_saves_keep_all_sidecar_entries() {
+        // BUG-2 regression: several writers mutating notes-meta.json at once
+        // (frontend autosaves + set_temp from a native action) must not lose
+        // each other's sidecar entries. Without `meta_lock` the read-modify-
+        // write cycles interleave and the last writer clobbers the rest.
+        let (_dir, store) = store();
+        store.create("Alpha").unwrap();
+        store.create("Beta").unwrap();
+        let store = std::sync::Arc::new(store);
+
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for round in 0..25 {
+                    let _ = store.save("Alpha.md", &format!("# Alpha\n\nround {round}\n"));
+                }
+            }));
+        }
+        for _ in 0..8 {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for round in 0..25 {
+                    let _ = store.save("Beta.md", &format!("# Beta\n\nround {round}\n"));
+                }
+            }));
+        }
+        for _ in 0..4 {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..25 {
+                    let _ = store.set_temp("Alpha.md", true);
+                }
+            }));
+        }
+        for _ in 0..4 {
+            let store = std::sync::Arc::clone(&store);
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..25 {
+                    let _ = store.set_temp("Beta.md", true);
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().expect("writer thread panicked");
+        }
+
+        let db: MetaDb =
+            serde_json::from_str(&fs::read_to_string(&store.meta_path).unwrap()).unwrap();
+        assert!(db.notes.contains_key("Alpha.md"), "Alpha sidecar entry was lost");
+        assert!(db.notes.contains_key("Beta.md"), "Beta sidecar entry was lost");
+        assert!(
+            db.notes.get("Alpha.md").unwrap().temp,
+            "Alpha temp flag was lost"
+        );
+        assert!(
+            db.notes.get("Beta.md").unwrap().temp,
+            "Beta temp flag was lost"
+        );
+        assert!(store.exists("Alpha.md"));
+        assert!(store.exists("Beta.md"));
+    }
+
+    #[test]
+    fn delayed_autosave_does_not_recreate_a_deleted_note() {
+        // BUG-4 regression: a save carrying a snapshot of a note the user
+        // just moved to Trash must be refused instead of resurrecting it.
+        let (_dir, store) = store();
+        store.create("Gone").unwrap();
+        store.delete_to_trash("Gone.md").unwrap();
+        assert!(!store.exists("Gone.md"));
+
+        let err = store.save("Gone.md", "# Gone\n\nresurrected\n").unwrap_err();
+        assert!(err.contains("deleted"), "unexpected error: {err}");
+        assert!(!store.exists("Gone.md"), "deleted note was recreated");
+
+        // A brand-new note may reuse the name after the tombstone is cleared
+        // by `create`.
+        let fresh = store.create("Gone").unwrap();
+        assert_eq!(fresh.name, "Gone.md");
+        assert!(store.save("Gone.md", "# Gone\n\nfresh\n").is_ok());
     }
 }

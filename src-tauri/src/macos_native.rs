@@ -495,6 +495,131 @@ fn clipboard_write(text: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Snapshot of every pasteboard type + data captured before a Smart Clip
+/// copy. macOS keeps the full `(type, NSData)` set so images, files, RTF and
+/// URLs survive the copy; other platforms keep an empty set.
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct ClipboardSnapshot {
+    items: Vec<(String, objc2::rc::Retained<objc2_foundation::NSData>)>,
+}
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Default)]
+struct ClipboardSnapshot {
+    previous_text: String,
+}
+
+/// Capture every type currently on the general pasteboard, with its data.
+#[cfg(target_os = "macos")]
+fn clipboard_snapshot() -> ClipboardSnapshot {
+    use objc2_app_kit::NSPasteboard;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let mut items = Vec::new();
+    if let Some(types) = pasteboard.types() {
+        for type_ref in types.iter() {
+            let key = type_ref.to_string();
+            // Dynamic `dyn.*` UTIs are abstract: they can never be declared
+            // or written back via `setData:forType:`, so keep them out of the
+            // snapshot instead of failing the restore later.
+            if key.starts_with("dyn.") {
+                continue;
+            }
+            if let Some(data) = pasteboard.dataForType(&type_ref) {
+                items.push((key, data));
+            }
+        }
+    }
+    ClipboardSnapshot { items }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_snapshot() -> ClipboardSnapshot {
+    ClipboardSnapshot {
+        previous_text: clipboard_read(),
+    }
+}
+
+/// Clear the pasteboard without writing any replacement content.
+#[cfg(target_os = "macos")]
+fn clipboard_clear() {
+    use objc2_app_kit::NSPasteboard;
+    let pasteboard = NSPasteboard::generalPasteboard();
+    let _ = pasteboard.clearContents();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_clear() {
+    let _ = clipboard_write("");
+}
+
+/// Restore every captured type back onto the pasteboard.
+///
+/// Types are declared with `declareTypes:owner:` before writing: macOS only
+/// accepts `setData:forType:` for types the pasteboard item declares, and raw
+/// system/dynamic UTIs (`public.*`, `dyn.*`) are rejected without it. The
+/// restore is best-effort — a type that still refuses to be written is skipped
+/// rather than failing the whole Smart Clip capture.
+#[cfg(target_os = "macos")]
+fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_foundation::{NSArray, NSString};
+
+    let pasteboard = NSPasteboard::generalPasteboard();
+    if snapshot.items.is_empty() {
+        return Ok(());
+    }
+
+    // Text is restored first so the selection copy is never left without the
+    // plain-text representation.
+    let text_type = unsafe { NSPasteboardTypeString }.to_string();
+    let mut ordered: Vec<(String, objc2::rc::Retained<objc2_foundation::NSData>)> =
+        snapshot.items.clone();
+    ordered.sort_by(|a, b| (a.0 != text_type).cmp(&(b.0 != text_type)));
+
+    let declared: Vec<objc2::rc::Retained<NSString>> = ordered
+        .iter()
+        .map(|(key, _)| NSString::from_str(key))
+        .collect();
+    let types = NSArray::from_retained_slice(&declared);
+    // Owner is `None`: all declared data is written immediately below.
+    unsafe {
+        let _ = pasteboard.declareTypes_owner(&types, None);
+    }
+    let mut wrote_text = false;
+    for (type_key, data) in &ordered {
+        let type_ns = NSString::from_str(type_key);
+        // `data` is `&Retained<NSData>`; double-deref to `&NSData`.
+        let ok = pasteboard.setData_forType(Some(&**data), &type_ns);
+        if !ok {
+            eprintln!("[nori] clipboard restore skipped type {type_key}");
+            continue;
+        }
+        if type_key == &text_type {
+            wrote_text = true;
+        }
+    }
+    // Guarantee plain text survives even if its raw data write was rejected
+    // (for example a promised or read-only system type).
+    if !wrote_text {
+        if let Some((_, data)) = snapshot.items.iter().find(|(key, _)| key == &text_type) {
+            let bytes = data.to_vec();
+            let text = String::from_utf8_lossy(&bytes);
+            let value = NSString::from_str(&text);
+            let ok = unsafe { pasteboard.setString_forType(&value, NSPasteboardTypeString) };
+            if !ok {
+                eprintln!("[nori] clipboard restore could not fall back to plain text");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard_restore(snapshot: &ClipboardSnapshot) -> Result<(), String> {
+    clipboard_write(&snapshot.previous_text)
+}
+
 /// Return the clipboard image as PNG bytes. macOS screenshots are usually
 /// TIFF, so convert those with `sips`; copied PNGs are used directly.
 #[cfg(target_os = "macos")]
@@ -755,8 +880,11 @@ fn capture_selection() -> Result<String, String> {
     // Save the user's clipboard, blank it so a missing copy is detectable, then
     // copy the selection with a physical key code (layout-independent) and give
     // the frontmost app time to publish the new pasteboard contents.
+    // The snapshot keeps every pasteboard type (text, images, files, RTF, URLs)
+    // so Smart Clip no longer wipes non-text content the user had copied.
     let previous = clipboard_read();
-    let _ = clipboard_write("");
+    let snapshot = clipboard_snapshot();
+    clipboard_clear();
     let copy_result = osascript(
         "tell application \"System Events\" to key code 8 using command down",
     );
@@ -769,7 +897,7 @@ fn capture_selection() -> Result<String, String> {
             break;
         }
     }
-    let restore = clipboard_write(&previous);
+    let restore = clipboard_restore(&snapshot);
     restore?;
     // If Cmd+C did not change the pasteboard (no selection, or the user copied
     // just before the hotkey), fall back to the existing clipboard text.
@@ -926,9 +1054,12 @@ fn append_to_active_note(app: &AppHandle, block: &str) -> Result<(String, String
     }
     // The full text travels with the event so the frontend can replace its
     // editor buffer (and `lastSavedValue`) instead of racing the autosave.
+    // The inserted `block` is also carried: if the user typed newer text after
+    // `flush_frontend`, the frontend appends the block to its live buffer
+    // instead of clobbering it with the on-disk snapshot (BUG-1).
     let _ = app.emit(
         NOTE_UPDATED_FROM_DISK_EVENT,
-        serde_json::json!({ "note": final_name, "content": content }),
+        serde_json::json!({ "note": final_name, "content": content, "block": block }),
     );
     let _ = app.emit(NOTE_UPDATED_EVENT, final_name.clone());
     Ok((final_name, content))

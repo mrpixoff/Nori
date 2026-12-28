@@ -105,11 +105,11 @@ export function onNotesChanged(handler: () => void): Promise<UnlistenFn> {
 }
 
 export function onNoteUpdatedFromDisk(
-  handler: (note: string, content: string) => void,
+  handler: (note: string, content: string, block?: string) => void,
 ): Promise<UnlistenFn> {
-  return listen<{ note: string; content: string }>(
+  return listen<{ note: string; content: string; block?: string }>(
     "nori://note-updated-from-disk",
-    (event) => handler(event.payload.note, event.payload.content),
+    (event) => handler(event.payload.note, event.payload.content, event.payload.block),
   );
 }
 
