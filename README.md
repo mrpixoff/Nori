@@ -11,16 +11,23 @@
 ## English
 
 <p align="center">
-  <img src="docs/banners/nori-hero.svg" alt="Nori 0.2.0 — a quiet, keyboard-first notebook for macOS" width="100%" />
+  <img src="docs/banners/nori-hero.svg" alt="Nori 0.2.3 — a quiet, keyboard-first notebook for macOS" width="100%" />
 </p>
 
 <p align="center">
-  <code>v0.2.0</code> · macOS 13+ (Apple Silicon) · MIT · <a href="https://github.com/mrpixoff/Nori/releases">Releases</a>
+  <code>v0.2.3</code> · macOS 13+ (Apple Silicon) · MIT · <a href="https://github.com/mrpixoff/Nori/releases">Releases</a>
 </p>
 
 Most note apps are places you have to remember to visit. Nori is the other kind: press `⌥Space` and a small editor appears over whatever you were doing. Type a thought, paste a quote, sketch a diagram, record the rest of a call. Press `Esc` and it disappears. No Dock icon, no account, no sync spinner.
 
 It is a Tauri 2 app with a small vanilla TypeScript frontend and native Rust modules: `fend-core` for math, `whisper-rs` for speech, Apple Vision for OCR, ScreenCaptureKit and `cpal` for audio.
+
+### What's New in v0.2.3
+
+- **Concurrent typing and Smart Clip safety.** Saving a note while Smart Clip appends a quote no longer overwrites either change; the clipboard is restored without losing plain text.
+- **Protected settings and notes.** Config and tab updates are serialized so they cannot overwrite each other, and deleted notes stay deleted even if a delayed autosave arrives.
+- **Instant `⌘K` search.** Note metadata is cached in `notes-meta.json`, so titles and previews load without rescanning every file.
+- **Smart Clip keeps images and files.** `⇧⌘C` restores the clipboard with images, files, RTF and URLs intact, not just text.
 
 ### What's New in v0.2.0
 
@@ -62,7 +69,7 @@ Not every thought wants to be a list. Press `⇧⌘B` or pick **New board** from
   - **Large v3 Turbo Q5** (574 MB) is the default for Russian and mixed-language calls.
   - **Small** (466 MB) is faster and lighter.
 - **Ghost Overlay.** `⇧⌘G` fades Nori and lets clicks pass through it, so it can sit above a full-screen call as a teleprompter or cheat sheet. Adjust opacity in Settings.
-- **Smart Clip.** `⇧⌘C` grabs the current selection from the app behind Nori (plus the browser URL and time) and appends it to the active note. Your clipboard is restored afterwards.
+- **Smart Clip.** `⇧⌘C` grabs the current selection from the app behind Nori (plus the browser URL and time) and appends it to the active note — collect quotes and links from a browser or PDF in one click without switching to Nori or wiping images and files already in the clipboard. Your clipboard is restored afterwards.
 - **Instant OCR.** `⌥⇧S` hides Nori, lets you select a screen region, runs Apple Vision on it and appends the recognized text with a timestamp.
 - **Command palette.** `⌘K` searches note titles and full contents and runs every action. It closes before the command starts, so Smart Clip and OCR target the app behind Nori, not Nori itself. `⌘F` searches inside the current note without leaving it.
 
@@ -158,7 +165,7 @@ Requirements: macOS 13+, Node.js 20+, Rust, Xcode or Command Line Tools, and `cm
 ```bash
 npm install
 npm run build              # type-check + production frontend
-cd src-tauri && cargo test # Rust unit tests (93 passing)
+cd src-tauri && cargo test # Rust unit tests (97 passing)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 
@@ -186,16 +193,23 @@ MIT — see [LICENSE](LICENSE).
 ## Русский
 
 <p align="center">
-  <img src="docs/banners/nori-hero.svg" alt="Nori 0.2.0 — тихий блокнот для macOS, который живёт на горячей клавише" width="100%" />
+  <img src="docs/banners/nori-hero.svg" alt="Nori 0.2.3 — тихий блокнот для macOS, который живёт на горячей клавише" width="100%" />
 </p>
 
 <p align="center">
-  <code>v0.2.0</code> · macOS 13+ (Apple Silicon) · MIT · <a href="https://github.com/mrpixoff/Nori/releases">Релизы</a>
+  <code>v0.2.3</code> · macOS 13+ (Apple Silicon) · MIT · <a href="https://github.com/mrpixoff/Nori/releases">Релизы</a>
 </p>
 
 Обычно заметки — это отдельное приложение, куда нужно не забыть зайти. Nori устроен наоборот: нажимаете `⌥Space`, и поверх текущего окна появляется небольшой редактор. Записали мысль, вставили цитату, набросали схему, записали остаток созвона — нажали `Esc`, и он исчез. Без иконки в Dock, без аккаунта и без облака.
 
 Внутри Tauri 2, небольшой фронтенд на чистом TypeScript и нативные модули на Rust: `fend-core` для вычислений, `whisper-rs` для речи, Apple Vision для OCR, ScreenCaptureKit и `cpal` для звука.
+
+### Что нового в v0.2.3
+
+- **Одновременный набор и Smart Clip.** Сохранение заметки во время вставки цитаты через Smart Clip больше не затирает ни то, ни другое, а буфер обмена восстанавливается без потери обычного текста.
+- **Защита настроек и заметок.** Обновления конфига и вкладок выполняются последовательно и не перезаписывают друг друга, а удалённая заметка не воскресает из-за запоздалого автосохранения.
+- **Мгновенный поиск `⌘K`.** Метаданные заметок кэшируются в `notes-meta.json`, поэтому заголовки и превью не требуют пересканирования всех файлов.
+- **Smart Clip сохраняет картинки и файлы.** `⇧⌘C` возвращает в буфер обмена изображения, файлы, RTF и ссылки, а не только текст.
 
 ### Что нового в v0.2.0
 
@@ -237,7 +251,7 @@ MIT — see [LICENSE](LICENSE).
 **Остальные инструменты на месте.**
 
 - **Ghost Overlay.** `⇧⌘G` делает окно полупрозрачным и пропускает клики, поэтому Nori можно держать поверх полноэкранного созвона как суфлёр или шпаргалку.
-- **Smart Clip.** `⇧⌘C` забирает выделение из приложения позади Nori вместе с URL браузера и временем и аккуратно дописывает в текущую заметку. Буфер обмена возвращается на место.
+- **Smart Clip.** `⇧⌘C` забирает выделение из приложения позади Nori вместе с URL браузера и временем и аккуратно дописывает в текущую заметку — так можно собирать цитаты и ссылки из браузера или PDF в один клик, не переключаясь в блокнот и не затирая картинки и файлы, которые уже лежат в буфере обмена. Буфер обмена возвращается на место.
 - **Instant OCR.** `⌥⇧S` прячет Nori, даёт выделить область экрана, распознаёт текст через Apple Vision и добавляет его с отметкой времени.
 - **Палитра команд.** `⌘K` ищет по названиям и содержимому заметок и запускает любые действия. Палитра закрывается до старта команды, поэтому Smart Clip и OCR работают с приложением позади Nori. `⌘F` ищет по тексту текущей заметки.
 
@@ -333,7 +347,7 @@ Nori запускается скрытым. Нажмите `⌥Space`, чтоб�
 ```bash
 npm install
 npm run build              # проверка типов + production-сборка фронтенда
-cd src-tauri && cargo test # юнит-тесты Rust (93 проходят)
+cd src-tauri && cargo test # юнит-тесты Rust (97 проходят)
 cd .. && npx tauri build   # Nori.app + DMG
 ```
 
